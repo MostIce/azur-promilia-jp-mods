@@ -130,6 +130,7 @@
 .lukmods-note:empty { display:none; }
 .lukmods-progress { height:3px; margin-top:5px; border-radius:2px; background:var(--line); overflow:hidden; }
 .lukmods-progress span { display:block; height:100%; width:0; background:var(--accent); transition:width .2s; }
+.lukmods-progress-text { margin-top:4px; font-size:12px; color:var(--dim); }
 .lukmods-error-text { color:#fca5a5; }
 .lukmods-warn-text { color:#fcd34d; }
 .lukmods-badge.lukmods-working { animation:lukmods-breathe 1.4s ease-in-out infinite; }
@@ -679,6 +680,7 @@
         fill.style.width = `${Math.round((s.frac || 0) * 100)}%`;
         bar.appendChild(fill);
         row.appendChild(bar);
+        if (s.text) row.appendChild(el('div', 'lukmods-progress-text', s.text)); // what is being done
         box.appendChild(row);
       }
       return;
@@ -758,7 +760,7 @@
     const popupOpen = popup && !popup.hidden;
     let text = s.mods.map((m) => m.badge).filter(Boolean).join(', ');
     let state = '';
-    if (working(s) && (!popupOpen || s.activity === 'background')) [text, state] = [LABELS[s.activity] || 'Working…', 'lukmods-working'];
+    if (working(s) && (!popupOpen || s.activity === 'background')) [text, state] = [`${LABELS[s.activity] || 'Working…'}${s.frac ? ` ${Math.round(s.frac * 100)}%` : ''}`, 'lukmods-working'];
     else if (!s.busy && s.error && s.activity === 'background') [text, state] = ["Couldn't update game files (open Mods)", 'lukmods-failed'];
     line.textContent = text;
     line.classList.toggle('lukmods-working', state === 'lukmods-working');

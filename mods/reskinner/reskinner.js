@@ -121,7 +121,7 @@ async function catalogOf(dir, log) {
  * Before a build: stage the unit table with the reskins (data\reskinner\stage). A launcher or game
  * start with the same reskins and game reuses the staged files.
  */
-async function prepare({ settings, dir, log }) {
+async function prepare({ settings, dir, log, progress = () => {} }) {
   const list = reskins(settings).map(({ character, outfit, from, to }) => ({ character, outfit, from, to }));
   const { modDir, gameDir, own } = where(dir);
   // a Reskinner user (a reskin, or the section opened before): get the lists and index ready in
@@ -144,13 +144,20 @@ async function prepare({ settings, dir, log }) {
     if (last.key === key && (last.plan ? planOf(out) === last.plan : true)) stage = { dir: last.plan ? out : null };
   } catch {}
   if (!stage) {
+    progress('preparing the reskins', 0);
     const catalog = await catalogOf(dir, log);
     const r = await work(dir, 'stage', { reskins: list, rows: labelled(dir, catalog).appearances, out }, log);
     stage = { dir: r.stage ? out : null };
     fs.writeFileSync(lastFile, JSON.stringify({ key, plan: stage.dir && planOf(out) }));
     log(`Reskinner: ${list.length} reskin${list.length > 1 ? 's' : ''} staged (${r.changed} unit table cells).`);
   }
-  const custom = customDirs.length ? await customStages(dir, customDirs, game, log) : [];
+  // the outfits' names for the progress bar (the custom versions' export folders -> 'to' labels)
+  const names = new Map();
+  for (const r of list) {
+    const c = customOf(dir, r.outfit);
+    if (c) names.set(path.join(c.dir, 'mods', String(c.n)), r.to);
+  }
+  const custom = customDirs.length ? await customStages(dir, customDirs, game, log, { progress, names }) : [];
   return result(stage.dir, custom);
 }
 
@@ -170,7 +177,7 @@ const planOf = (d) => {
  * Outfits whose builds change the same game files are built together instead (also kept). The
  * builds used now and the two used most recently before are kept. Returns the staged folders.
  */
-async function customStages(dir, exportDirs, game, log) {
+async function customStages(dir, exportDirs, game, log, { progress = () => {}, names = new Map() } = {}) {
   const { own } = where(dir);
   const root = path.join(own, 'custom-builds');
   fs.rmSync(path.join(own, 'stage-custom'), { recursive: true, force: true }); // the single build of 0.3.0 candidates
@@ -183,7 +190,8 @@ async function customStages(dir, exportDirs, game, log) {
     }
   };
   // a build of `dirs` (made when missing or incomplete): its folder, or null when it changes nothing
-  const buildOf = async (dirs) => {
+  // step: where this build sits in the progress bar ({ at, span, label }); a reused build reports nothing
+  const buildOf = async (dirs, step) => {
     const out = path.join(root, keyOf(dirs));
     const done = path.join(out, 'built.json');
     try {
@@ -195,7 +203,13 @@ async function customStages(dir, exportDirs, game, log) {
     } catch {}
     const started = Date.now();
     fs.rmSync(out, { recursive: true, force: true });
-    const r = await work(dir, 'build-custom', { modDirs: dirs, out: path.join(out, 'stage') }, log);
+    progress(`building ${step.label}`, step.at);
+    const ticks = [[/^Animation clips/, 0.6], [/^Rebuilding/, 0.75]];
+    const r = await work(dir, 'build-custom', { modDirs: dirs, out: path.join(out, 'stage') }, (m) => {
+      const t = ticks.find(([re]) => re.test(m));
+      if (t) progress(`building ${step.label}`, step.at + t[1] * step.span);
+      log(m);
+    });
     const stagedDir = r.stage ? path.join(out, 'stage') : null;
     fs.mkdirSync(out, { recursive: true });
     fs.writeFileSync(done, JSON.stringify({ stage: stagedDir, plan: stagedDir && planOf(stagedDir), outfits: dirs }));
@@ -205,7 +219,8 @@ async function customStages(dir, exportDirs, game, log) {
   };
   // each outfit alone; outfits whose builds share a pack are grouped (union of overlaps)
   const singles = [];
-  for (const d of exportDirs) singles.push(await buildOf([d]));
+  const n = exportDirs.length;
+  for (const [i, d] of exportDirs.entries()) singles.push(await buildOf([d], { at: (0.9 * i) / n, span: 0.9 / n, label: `${names.get(d) || path.basename(path.dirname(path.dirname(d)))}${n > 1 ? ` (${i + 1} of ${n})` : ""}` }));
   const group = exportDirs.map((_, i) => i);
   const find = (i) => (group[i] === i ? i : (group[i] = find(group[i])));
   const owner = new Map();
@@ -229,6 +244,7 @@ async function customStages(dir, exportDirs, game, log) {
     } catch {}
     const started = Date.now();
     fs.rmSync(out, { recursive: true, force: true });
+    progress('putting the custom outfits together', 0.92);
     const r = await work(dir, 'merge-custom', { stages: members.map((i) => singles[i]), out: path.join(out, 'stage') }, log);
     if (!r.stage) {
       log('Reskinner: these custom outfits change the same game files; building them together.');
@@ -246,7 +262,7 @@ async function customStages(dir, exportDirs, game, log) {
     groups.get(g).push(i);
   });
   for (const members of groups.values()) {
-    const s = members.length === 1 ? singles[members[0]] : (await mergedOf(members)) || (await buildOf(members.map((i) => exportDirs[i])));
+    const s = members.length === 1 ? singles[members[0]] : (await mergedOf(members)) || (await buildOf(members.map((i) => exportDirs[i]), { at: 0.92, span: 0.08, label: 'the custom outfits together' }));
     if (s) stages.push(s);
   }
   // keep the builds in use and the two most recently used others

@@ -392,12 +392,14 @@ async function downloadMod(mod, { required }) {
 
 // ---------------------------------------------------------------- building
 
+// the share of the progress bar the build worker fills (the rest went to the mods' preparation)
+let buildRange = [0, 1];
 function runWorker(data) {
   return new Promise((resolve, reject) => {
     const w = new Worker(path.join(CORE, 'game-files', 'build-worker.js'), { workerData: data });
     w.on('message', (m) => {
       if (m.log) log(m.log);
-      if (m.progress) setStatus({ phase: 'build', text: m.progress.text, frac: m.progress.frac });
+      if (m.progress) setStatus({ phase: 'build', text: m.progress.text, frac: buildRange[0] + (buildRange[1] - buildRange[0]) * m.progress.frac });
       if (m.done) resolve(m.done);
       if (m.error) reject(Object.assign(new Error(m.error), { foreign: m.foreign }));
     });
@@ -423,10 +425,16 @@ async function buildNow({ online = false, reason = '', changes = [] } = {}) {
   for (const c of changes) s.mods[c.modId] = { ...(s.mods[c.modId] || {}), [c.key]: c.value };
   for (const mod of mods) if (isOn(mod, s)) await downloadMod(mod, { required: changes.some((c) => c.modId === mod.id) });
   const list = [];
+  let prepared = false; // a mod reported progress: its preparation fills the first 80% of the bar
   for (const mod of mods) {
     if (!(mod.meta.edits || []).length) continue; // edits no game files (e.g. a mod with only a window)
     const values = settingsOf(mod, s);
-    const prep =(await mod.module.prepare({ settings: values, dir: mod.dir, fetch: (rel, o = {}) => fetchModFile(mod, rel, { online, ...o }), log })) || {};
+    // a mod's long preparation (the Reskinner building custom outfits) shows in the progress bar
+    const progress = (text, frac) => {
+      prepared = true;
+      setStatus({ phase: 'prepare', text: `${mod.meta.name || mod.id}: ${text}`, frac: 0.8 * Math.max(0, Math.min(1, Number(frac) || 0)) });
+    };
+    const prep =(await mod.module.prepare({ settings: values, dir: mod.dir, fetch: (rel, o = {}) => fetchModFile(mod, rel, { online, ...o }), log, progress })) || {};
     list.push({ id: mod.id, version: mod.meta.version || null, settings: values, inputs: prep.inputs || null, fingerprint: prep.fingerprint || null, entry: mod.entry });
   }
   const nothingToDo = list.every((m) => !m.fingerprint) && !Object.keys(builder.loadState(dataDir).files).length;
@@ -439,6 +447,7 @@ async function buildNow({ online = false, reason = '', changes = [] } = {}) {
     } else {
       if (gameRunning()) throw new Error('Close the game first. Its files cannot be changed while it is running.');
       log(`Building the game files${reason ? ` (${reason})` : ''}: ${list.map((m) => `${m.id} ${JSON.stringify(m.settings)}`).join(', ')}`);
+      buildRange = prepared ? [0.8, 1] : [0, 1];
       const result = await runWorker({ op: 'build', gameDir: dir, dataDir, fingerprint, mods: list });
       setStatus({ warnings: result.warnings || [] });
     }
