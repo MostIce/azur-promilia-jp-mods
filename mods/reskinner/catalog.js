@@ -26,15 +26,36 @@ const FALLBACK = { default: '', dorm: 'pajamas', 'dorm-special': 'special pajama
 const relative = (prefab) => prefab.slice('Assets/ResourcesAssets/'.length);
 const stem = (p) => path.basename(p).replace(/\.[^.]+$/, '');
 
-/** English names for Japanese text (the localization mod's translation, when installed). */
-function translations(modDir) {
-  const file = path.join(modDir, 'mods', 'localization', 'translations', 'en.csv');
+/**
+ * The game text language the player picked (the localization mod's setting, "Game text
+ * language"): { code, map: Map(jp -> translation) }, kept while its CSV is unchanged. The catalog
+ * keeps the game's own (Japanese) names; labels() translates them each time the lists are read,
+ * so the lists follow the language without being made again.
+ */
+let translationCache = null;
+function translation(modDir) {
+  const none = { code: 'ja', map: new Map() };
+  let code = 'ja';
   try {
-    const csv = require(path.join(modDir, 'core', 'formats', 'csv'));
-    const rows = csv.parseObjects(fs.readFileSync(file, 'utf8'));
-    return new Map(rows.filter((r) => r.jp && r.translation).map((r) => [r.jp, r.translation]));
+    const folder = require(path.join(modDir, 'core', 'system', 'mod-folder'));
+    code = String((folder.loadSettings(modDir).mods.localization || {}).language || 'ja');
+  } catch {}
+  if (code === 'ja') return none;
+  const dir = path.join(modDir, 'mods', 'localization', 'translations');
+  try {
+    const lang = (JSON.parse(fs.readFileSync(path.join(dir, 'languages.json'), 'utf8')).languages || []).find((l) => l.code === code);
+    if (!lang || !/^[\w.-]+\.csv$/.test(lang.file || '')) return none;
+    const file = path.join(dir, lang.file);
+    const st = fs.statSync(file);
+    const key = JSON.stringify([code, file, st.size, st.mtimeMs]);
+    if (!translationCache || translationCache.key !== key) {
+      const csv = require(path.join(modDir, 'core', 'formats', 'csv'));
+      const rows = csv.parseObjects(fs.readFileSync(file, 'utf8'));
+      translationCache = { key, code, map: new Map(rows.filter((r) => r.jp && r.translation).map((r) => [r.jp, r.translation])) };
+    }
+    return translationCache;
   } catch {
-    return new Map();
+    return none; // not downloaded yet: the game's own names
   }
 }
 
@@ -118,13 +139,9 @@ function compatible(source, target) {
     RIG_ANCHORS.every((n) => source.rig[n] && source.rig[n] === target.rig[n]));
 }
 
-function build(A, { modDir, log = () => {} }) {
+function build(A, { log = () => {} }) {
   const T = A.tables();
-  const en = translations(modDir);
-  const text = (table, key) => {
-    const jp = T.text(table, key).trim();
-    return en.get(jp) || jp;
-  };
+  const text = (table, key) => T.text(table, key).trim();
   const units = new Map(T.rows('unit').map((u) => [u.id, u]));
   const modelPath = (unit) => {
     for (const rel of String((unit || {}).model || '').split(',')) {
@@ -248,13 +265,29 @@ function build(A, { modDir, log = () => {} }) {
     const r = rows.find((x) => x.id === cid && new RegExp(`^pre_1_\\d{2}_${cid}$`).test(x.variant));
     if (r) r.kind = 'default';
   }
-  // labels: "Tushan" for the default outfit, else "Tushan (pajamas)"; repeats get the outfit number
-  for (const r of rows) {
-    r.label = r.kind === 'default' ? r.name : `${r.name} (${r.outfit || FALLBACK[r.kind]})`;
-    // the second line of a list entry: Default outfit, Pajamas, or the outfit's own name
-    const sub = r.kind === 'default' ? 'Default outfit' : r.outfit || FALLBACK[r.kind];
-    r.sub = sub.charAt(0).toUpperCase() + sub.slice(1);
-  }
+  // what can replace what (both need a unit row: the swap is made in the unit table)
+  for (const s of rows) s.targets = s.units.length ? rows.filter((t) => t.units.length && compatible(s, t)).map((t) => t.variant) : [];
+  log(`Reskinner catalog: ${names.size} characters, ${rows.length} complete appearances (${skipped} incomplete prefabs left out).`);
+  return {
+    schema: SCHEMA,
+    appearances: rows.map((r) => ({ variant: r.variant, id: r.id, name: r.name, outfit: r.outfit, kind: r.kind, skin: r.skin, prefab: r.prefab, parts: r.partAssets, units: r.units, targets: r.targets })),
+  };
+}
+
+/**
+ * The catalog's appearances with names in the game text language, a label ("Tushan" for the
+ * default outfit, else "Tushan (pajamas)") and a second line for the lists (Default outfit,
+ * Pajamas, or the outfit's own name); repeated labels get the outfit number.
+ */
+function labels(appearances, modDir) {
+  const { code, map } = translation(modDir);
+  const tr = (s) => (s && map.get(s)) || s;
+  const rows = appearances.map((a) => {
+    const name = tr(a.name);
+    const outfit = tr(a.outfit || '');
+    const sub = a.kind === 'default' ? 'Default outfit' : outfit || FALLBACK[a.kind] || '';
+    return { ...a, name, label: a.kind === 'default' ? name : `${name} (${outfit || FALLBACK[a.kind]})`, sub: sub.charAt(0).toUpperCase() + sub.slice(1) };
+  });
   const count = new Map();
   for (const r of rows) count.set(r.label, (count.get(r.label) || 0) + 1);
   for (const r of rows) {
@@ -262,13 +295,7 @@ function build(A, { modDir, log = () => {} }) {
     r.label = `${r.label} · ${r.skin.slice(-3)}`;
     r.sub = `${r.sub} · ${r.skin.slice(-3)}`;
   }
-  // what can replace what (both need a unit row: the swap is made in the unit table)
-  for (const s of rows) s.targets = s.units.length ? rows.filter((t) => t.units.length && compatible(s, t)).map((t) => t.variant) : [];
-  log(`Reskinner catalog: ${names.size} characters, ${rows.length} complete appearances (${skipped} incomplete prefabs left out).`);
-  return {
-    schema: SCHEMA,
-    appearances: rows.map((r) => ({ variant: r.variant, id: r.id, name: r.name, label: r.label, sub: r.sub, kind: r.kind, skin: r.skin, prefab: r.prefab, parts: r.partAssets, units: r.units, targets: r.targets })),
-  };
+  return { language: code, appearances: rows };
 }
 
-module.exports = { build, appearance, compatible, relative, SCHEMA };
+module.exports = { build, labels, appearance, compatible, relative, SCHEMA };

@@ -4,10 +4,10 @@
  "section": "Reskinner",
  "order": 30,
  "description": "Show another outfit, or another character, in place of a character's default outfit. Skills, stats, voice and story stay with the original character. Read from the installed game; Edit in Blender uses the Blender installed on this computer.",
- "version": "0.2.0",
+ "version": "0.3.0",
  "entry": "reskinner.js",
  "page": "reskinner-page.js",
- "always": ["reskinner-page.js", "worker.js", "game-assets.js", "catalog.js", "models.js", "textures.js", "build.js"],
+ "always": ["reskinner-page.js", "worker.js", "blender.js", "game-assets.js", "catalog.js", "models.js", "textures.js", "build.js"],
  "edits": ["asset-packs"],
  "settings": [
   { "key": "reskins", "type": "reskins", "label": "Reskins", "default": [] }
