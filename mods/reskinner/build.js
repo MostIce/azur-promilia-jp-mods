@@ -38,6 +38,7 @@ function stage(A, { reskins, rows, outDir }) {
   const touched = new Map();
   let changed = 0;
   const donorsUsed = new Map();
+  const pairs = []; // for presentation.js: icons, character screen, cosmetics, weapon
   for (const r of reskins) {
     const source = byVariant.get(r.character);
     // 'v:<outfit>' or a custom version 'e:<outfit>#<n>': the unit rows take <outfit>'s model; a
@@ -58,6 +59,8 @@ function stage(A, { reskins, rows, outDir }) {
     if (new Set(donors.map(snapshot)).size !== 1) throw new Error(`${target.label} has several different setups in the unit table; it cannot be used yet.`);
     const donor = donors.reduce((a, b) => (t.rows[b][col.get('id')] < t.rows[a][col.get('id')] ? b : a));
     donorsUsed.set(target.variant, true);
+    const unitId = (i) => t.rows[i][col.get('id')];
+    pairs.push({ source, target, sourceUnits: new Set(sources.map(unitId)), donorUnits: new Set(donors.map(unitId)) });
     for (const s of sources) {
       for (const f of fields) {
         const c = col.get(f);
@@ -72,7 +75,18 @@ function stage(A, { reskins, rows, outDir }) {
       }
     }
   }
-  if (!changed || data.equals(original)) return { stage: null, changed: 0 };
+  // how the outfits are shown in menus: their hero_clothing (and hero) rows take the donor's
+  const shown = require('./presentation').apply(A, T, pairs, data, original, touched);
+  if ((!changed || data.equals(original)) && !shown.strings.size) return { stage: null, changed: 0, notes: shown.notes };
+
+  fs.rmSync(outDir, { recursive: true, force: true });
+  // the texts of changed paths: given to the core's string-pool editor (reskinner.js edits())
+  const strings = [...shown.strings].map(([id, text]) => ({ id, text }));
+  if (data.equals(original)) {
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'plan.json'), JSON.stringify({ files: [], strings }, null, 1));
+    return { stage: outDir, changed: 0, cells: shown.cells, strings: strings.length, notes: shown.notes };
+  }
 
   // the encrypted table file (same seed, so same size) and its manifest entry
   const mmap = A.core('formats/mmap-cipher');
@@ -91,8 +105,7 @@ function stage(A, { reskins, rows, outDir }) {
   const crc = crc32(packed);
   const manifestNew = manifest.withBundle(m, bundles[0].id, { size: packed.length, crc, offset: 0 }, packed.length, crc);
 
-  fs.rmSync(outDir, { recursive: true, force: true });
-  const plan = { files: [] };
+  const plan = { files: [], strings };
   const put = (file, before, after) => {
     const rel = path.relative(A.gameDir, file).split(path.sep).join('/');
     const to = path.join(outDir, ...rel.split('/'));
@@ -103,7 +116,7 @@ function stage(A, { reskins, rows, outDir }) {
   put(T.file, tableOriginal, packed);
   put(manifestFile, manifestOriginal, manifestNew);
   fs.writeFileSync(path.join(outDir, 'plan.json'), JSON.stringify(plan, null, 1));
-  return { stage: outDir, changed };
+  return { stage: outDir, changed, cells: shown.cells, strings: strings.length, notes: shown.notes };
 }
 
 module.exports = { stage, UNIT_FIELDS };

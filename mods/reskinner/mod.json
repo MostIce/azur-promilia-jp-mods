@@ -16,6 +16,7 @@
   "models.js",
   "textures.js",
   "build.js",
+  "presentation.js",
   "npz.js",
   "editor-data.js",
   "serialized-file.js",
@@ -52,7 +53,8 @@
   "editor/src/ap_modding/__init__.py"
  ],
  "edits": [
-  "asset-packs"
+  "asset-packs",
+  "string-pool"
  ],
  "settings": [
   {

@@ -132,7 +132,7 @@ async function prepare({ settings, dir, log, progress = () => {} }) {
   const out = path.join(own, 'stage');
   const lastFile = path.join(own, 'last-stage.json');
   const game = gameKey(modDir, gameDir);
-  const key = JSON.stringify([list.map((r) => [r.character, r.outfit]), game, CATALOG_VERSION]);
+  const key = JSON.stringify([list.map((r) => [r.character, r.outfit]), game, CATALOG_VERSION, STAGE_VERSION]);
   const result = (stage, custom) => {
     const dirs = [stage, ...custom].filter(Boolean);
     return dirs.length ? { inputs: { stage, custom }, fingerprint: sha(JSON.stringify(dirs.map(planOf))) } : {};
@@ -149,7 +149,8 @@ async function prepare({ settings, dir, log, progress = () => {} }) {
     const r = await work(dir, 'stage', { reskins: list, rows: labelled(dir, catalog).appearances, out }, log);
     stage = { dir: r.stage ? out : null };
     fs.writeFileSync(lastFile, JSON.stringify({ key, plan: stage.dir && planOf(out) }));
-    log(`Reskinner: ${list.length} reskin${list.length > 1 ? 's' : ''} staged (${r.changed} unit table cells).`);
+    log(`Reskinner: ${list.length} reskin${list.length > 1 ? 's' : ''} staged (${r.changed} unit table cells; menus, icons and weapon: ${r.cells || 0} outfit cells, ${r.strings || 0} paths).`);
+    for (const note of r.notes || []) log(`Reskinner: ${note}`);
   }
   // the outfits' names for the progress bar (the custom versions' export folders -> 'to' labels)
   const names = new Map();
@@ -161,6 +162,7 @@ async function prepare({ settings, dir, log, progress = () => {} }) {
   return result(stage.dir, custom);
 }
 
+const STAGE_VERSION = 2; // bump when build.js or presentation.js change what they stage (2: icons, character screen, cosmetics, weapon)
 const MODBUILD_VERSION = 3; // bump when modbuild.js changes what it builds (3: an added pack's file name key too)
 
 const planOf = (d) => {
@@ -496,10 +498,31 @@ function tidyModels(dir, keep) {
   }
 }
 
-/** The staged files (the unit table; the custom outfits' files), written by the core with the other mods' edits. */
+/**
+ * The staged files (the unit table; the custom outfits' files), written by the core with the other
+ * mods' edits, and the texts of the paths the reskinned outfits are shown with (icons, character
+ * screen, cosmetics: presentation.js), set in the string pool.
+ */
 const edits = ({ inputs }) => {
   const dirs = inputs ? [inputs.stage, ...[].concat(inputs.custom || [])].filter(Boolean) : [];
-  return dirs.length ? { 'asset-packs': (editor) => dirs.forEach((d) => editor.add(d)) } : {};
+  const out = {};
+  if (dirs.length) out['asset-packs'] = (editor) => dirs.forEach((d) => editor.add(d));
+  let strings = [];
+  try {
+    strings = (inputs && inputs.stage && JSON.parse(fs.readFileSync(path.join(inputs.stage, 'plan.json'), 'utf8')).strings) || [];
+  } catch {}
+  if (strings.length) {
+    out['string-pool'] = (editor) => {
+      let n = 0;
+      for (const s of strings) {
+        if (!Number.isInteger(s.id) || s.id <= 0 || s.id >= editor.count || typeof s.text !== 'string') continue;
+        editor.set(s.id, s.text);
+        n++;
+      }
+      return { paths: n };
+    };
+  }
+  return out;
 };
 
 // ---------------------------------------------------------------- Blender
@@ -667,6 +690,15 @@ function customOf(dir, outfit) {
   const folder = path.join(customsDir(dir), m[1]);
   const base = path.join(folder, String(Number(m[2])));
   return { variant: m[1], n: Number(m[2]), dir: folder, glb: `${base}.glb`, blend: `${base}.blend`, meta: `${base}.json` };
+}
+
+/** The number a custom version is shown with: its position among the outfit's custom versions (1, 2, …). */
+function shownNumber(custom) {
+  let numbers = [];
+  try {
+    numbers = fs.readdirSync(custom.dir).map((f) => /^(\d{1,4})\.glb$/.exec(f)).filter(Boolean).map((m) => Number(m[1]));
+  } catch {}
+  return 1 + new Set(numbers.filter((x) => x < custom.n)).size;
 }
 
 // Custom versions being opened in Blender for the first time: until Blender has saved their .blend
@@ -1128,7 +1160,7 @@ const calls = {
     if (existing) {
       if (!fs.existsSync(existing.glb)) throw new Error('This custom outfit was deleted.');
       if (isOpen(existing)) {
-        return { outfit, open: true, message: `Custom ${existing.n} is already open in Blender. Save there (Ctrl+S); close that Blender before opening it again.` };
+        return { outfit, open: true, message: `Custom ${shownNumber(existing)} is already open in Blender. Save there (Ctrl+S); close that Blender before opening it again.` };
       }
       const meta = readMeta(existing);
       if (meta && fs.existsSync(existing.blend)) {
@@ -1160,7 +1192,7 @@ const calls = {
       let meta;
       try {
         fs.mkdirSync(custom.dir, { recursive: true });
-        meta = await buildEditorProject(dir, log, blender, custom, row, `${row.label} · Custom ${n}`);
+        meta = await buildEditorProject(dir, log, blender, custom, row, `${row.label} · Custom ${shownNumber(custom)}`);
       } catch (e) {
         sessions.delete(custom.glb);
         for (const f of [custom.meta, custom.blend]) fs.rmSync(f, { force: true });
@@ -1171,7 +1203,7 @@ const calls = {
       sessions.delete(custom.glb);
       opening.delete(custom.glb); // prepared: a custom version even if the window does not open
       const r = await openEditor(dir, log, blender, custom, meta);
-      return { outfit: `e:${variant}#${n}`, blender: blender.version, message: opened(r, `Custom ${n} made and opened in the editor (Blender ${blender.version}). Save edit (Ctrl+S) updates it.`) };
+      return { outfit: `e:${variant}#${n}`, blender: blender.version, message: opened(r, `Custom ${shownNumber(custom)} made and opened in the editor (Blender ${blender.version}). Save edit (Ctrl+S) updates it.`) };
     } finally {
       creating.delete(variant);
     }
