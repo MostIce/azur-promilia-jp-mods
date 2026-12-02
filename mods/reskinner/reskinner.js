@@ -258,22 +258,58 @@ const edits = ({ inputs }) => (inputs && inputs.stage ? { 'asset-packs': (editor
 
 // ---------------------------------------------------------------- Blender
 
-/** The newest installed Blender (blender.exe), or null. */
+/** Values named `name` under a registry key and its subkeys (reg.exe; `view` 64 or 32). */
+function regValues(key, name, view) {
+  try {
+    const out = childProcess.execFileSync('reg.exe', ['query', key, '/s', '/v', name, `/reg:${view}`], { encoding: 'utf8', windowsHide: true, timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] });
+    return out.split(/\r?\n/).map((l) => /^\s+\S+\s+REG_(?:EXPAND_)?SZ\s+(.+)$/.exec(l)).filter(Boolean).map((m) => m[1].trim());
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The newest installed Blender (blender.exe), or null. The launcher is a 32-bit program: its
+ * %ProgramFiles% is "Program Files (x86)" and it sees the 32-bit registry, so the 64-bit folders
+ * and registry view are asked for explicitly.
+ */
 function findBlender() {
-  const roots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')].filter(Boolean);
-  const found = [];
-  for (const root of roots) {
+  const env = process.env;
+  const exes = new Set();
+  const add = (p) => p && exes.add(path.normalize(p.replace(/^"|"$/g, '')));
+  // Blender's installer: <Program Files>\Blender Foundation\Blender <version>\blender.exe
+  const roots = [env.ProgramW6432, 'C:\\Program Files', env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs')];
+  for (const root of new Set(roots.filter(Boolean))) {
     const base = path.join(root, 'Blender Foundation');
     let names = [];
     try {
       names = fs.readdirSync(base);
     } catch {}
-    for (const n of names) {
-      const exe = path.join(base, n, 'blender.exe');
-      if (fs.existsSync(exe)) found.push({ exe, version: (n.match(/[\d.]+/) || ['0'])[0] });
+    for (const n of names) add(path.join(base, n, 'blender.exe'));
+  }
+  // installed programs (any folder the user chose) and the .blend file association
+  for (const view of [64, 32]) {
+    for (const hive of ['HKLM', 'HKCU']) {
+      const uninstall = `${hive}\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall`;
+      for (const loc of regValues(uninstall, 'InstallLocation', view)) if (/blender/i.test(loc)) add(path.join(loc, 'blender.exe'));
+    }
+    for (const cmd of regValues('HKCR\\blendfile\\shell\\open\\command', '', view)) {
+      const m = /^"?([^"]*?blender(?:-launcher)?\.exe)"?/i.exec(cmd);
+      if (m) add(m[1].replace(/blender-launcher\.exe$/i, 'blender.exe'));
     }
   }
-  for (const steam of ['C:\\Program Files (x86)\\Steam\\steamapps\\common\\Blender\\blender.exe']) if (fs.existsSync(steam)) found.push({ exe: steam, version: '0' });
+  // Steam (every library) and the Microsoft Store's command alias
+  const steamRoots = new Set(['C:\\Program Files (x86)\\Steam', ...regValues('HKCU\\Software\\Valve\\Steam', 'SteamPath', 64)]);
+  for (const s of [...steamRoots]) {
+    try {
+      const vdf = fs.readFileSync(path.join(s, 'steamapps', 'libraryfolders.vdf'), 'utf8');
+      for (const m of vdf.matchAll(/"path"\s+"([^"]+)"/g)) steamRoots.add(m[1].replace(/\\\\/g, '\\'));
+    } catch {}
+  }
+  for (const s of steamRoots) add(path.join(s, 'steamapps', 'common', 'Blender', 'blender.exe'));
+  if (env.LOCALAPPDATA) add(path.join(env.LOCALAPPDATA, 'Microsoft', 'WindowsApps', 'blender.exe'));
+
+  const found = [...exes].filter((exe) => fs.existsSync(exe)).map((exe) => ({ exe, version: (/Blender\s*([\d.]+)/i.exec(exe) || [0, '0'])[1] }));
   const v = (s) => s.split('.').map(Number);
   found.sort((a, b) => {
     const x = v(a.version);

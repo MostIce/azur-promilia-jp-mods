@@ -3,8 +3,8 @@
  "part": "code",
  "name": "Azur Promilia (JP) mods by LUK.GG",
  "version": "0.5.0",
- "serial": 1796199222580,
- "created": "2026-12-02T08:13:42.580Z",
+ "serial": 1796200519990,
+ "created": "2026-12-02T08:35:19.990Z",
  "files": {
   "core/config.json": {
    "sha256": "a3208990ea7679573782f1a3652fa684fb65e95076f95ff2165d1df06a1a6442",
@@ -171,8 +171,8 @@
    "size": 50781
   },
   "mods/reskinner/reskinner.js": {
-   "sha256": "08afc42f2e0893ac739e22e328bb923c0a85a4349ca2bb643c84893cc73fddb2",
-   "size": 15473
+   "sha256": "a4820e87ae438268cbda3a6edd282e456ed6d26f566175b999504d1edc968df6",
+   "size": 17531
   },
   "mods/reskinner/textures.js": {
    "sha256": "42065201f225aa8a8aacccc3667c3ff69c553cd2734570b4186f0be869426263",
