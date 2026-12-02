@@ -14,6 +14,36 @@ function originalPack(A, name) {
     path.join(A.gameDir, 'AzurPromiliaJP_Data', 'StreamingAssets', '.res', 'default_package', name + '.r');
 }
 
+// A pack's name is its 16-byte key: two u64 halves, each written in base 38 (yooasset-manifest.js).
+const ALPHABET = '\x000123456789abcdefghijklmnopqrstuvwxyz.';
+function half(v) {
+  let s = '';
+  for (; v; v /= 38n) s = ALPHABET[Number(v % 38n)] + s;
+  return s;
+}
+
+/**
+ * A new pack name for the changed copy of `name`: the same for the same pack (so a rebuild
+ * replaces its own file), 11 + 11 characters of 0-9a-z, never a name the game uses.
+ */
+function addedName(name, taken, exists) {
+  for (let salt = 0; ; salt++) {
+    const h = crypto.createHash('sha256').update(`luk-reskinner:${name}:${salt}`).digest();
+    const value = (at) => {
+      let v = 0n;
+      for (let i = 0; i < 11; i++) v = v * 38n + BigInt(1 + (h[at + i] % 36));
+      return v;
+    };
+    const a = value(0);
+    const b = value(11);
+    const full = half(a) + half(b);
+    if (!taken.has(full) && !exists(full)) {
+      taken.add(full);
+      return { a, b, name: full };
+    }
+  }
+}
+
 function stage(A, changed, outDir, report) {
   const unity = A.core('formats/unitycn-bundle');
   const { m, manifest } = A;
@@ -52,20 +82,26 @@ function stage(A, changed, outDir, report) {
   fs.mkdirSync(outDir, { recursive: true });
   if (fs.readdirSync(outDir).length) throw new Error('The build output directory must be empty.');
   const plan = { files: [] };
+  // before: the original bytes, or null for a file the game does not have (an added pack)
   function put(file, before, after) {
-    if (after.equals(before)) return;
+    if (before && after.equals(before)) return;
     if (!relative(A.gameDir, file)) throw new Error('Stage target is outside the game directory.');
     const rel = path.relative(A.gameDir, file);
     const dest = path.join(outDir, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, after, { flag: 'wx' });
-    plan.files.push({ path: rel.split(path.sep).join('/'), sha256_original: digest('sha256', before),
-      sha256_new: digest('sha256', after), bytes: after.length });
+    plan.files.push({ path: rel.split(path.sep).join('/'), sha256_original: before ? digest('sha256', before) : null,
+      sha256_new: digest('sha256', after), bytes: after.length, ...(before ? {} : { added: true }) });
   }
   const updated = packs.size ? Buffer.from(m.buf) : m.buf;
+  const taken = new Set(manifest.packs(m).map((x) => x.name));
   for (const [index, rows] of packs) {
     const p = manifest.pack(m, index);
     const file = originalPack(A, p.name);
+    // A pack the game installed with itself (StreamingAssets) is never changed there: the
+    // official launcher checks those files ("Corrupted files detected"). Its changed copy goes in
+    // the download cache under a new name, which the manifest gives the pack.
+    const builtIn = !fs.existsSync(A.files.cachePath(A.gameDir, 'default_package', p.name));
     const original = A.original(file);
     const pack = Buffer.from(original);
     const tail = [];
@@ -80,7 +116,7 @@ function stage(A, changed, outDir, report) {
       const rebuilt = A.sf.withStudioObjects(main.data, row.edits.objects, row.edits.added);
       const useOriginalBlocks = !rebuilt.equals(main.data);
       main.data = rebuilt;
-      const blob = unity.build(parsed, cipher, nodes, useOriginalBlocks ? plain : null);
+      const blob = unity.build(parsed, cipher, nodes, useOriginalBlocks ? plain : null, { fast: true });
       const rec = m.bundles.offset + m.bundles.record * row.id;
       const where = blob.length <= row.size ? row.offset : offset;
       if (where === row.offset) {
@@ -100,8 +136,18 @@ function stage(A, changed, outDir, report) {
     const rec = m.packs.offset + m.packs.record * index;
     updated.writeBigInt64LE(BigInt(output.length), rec + 32);
     updated.writeUInt32LE(crc32(output), rec + 44);
-    put(file, original, output);
-    report.packs.push(path.basename(file));
+    if (builtIn) {
+      // (the cache may hold this name from the last build: the core replaces its own file)
+      const key = addedName(p.name, taken, (name) => fs.existsSync(path.join(A.gameDir, 'AzurPromiliaJP_Data', 'StreamingAssets', '.res', 'default_package', name + '.r')));
+      updated.writeBigUInt64LE(key.a, rec + 16);
+      updated.writeBigUInt64LE(key.b, rec + 24);
+      const added = A.files.cachePath(A.gameDir, 'default_package', key.name);
+      put(added, null, output);
+      report.packs.push(path.basename(added));
+    } else {
+      put(file, original, output);
+      report.packs.push(path.basename(file));
+    }
   }
   if (report.bundles) {
     put(A.manifestFile, m.buf, updated);

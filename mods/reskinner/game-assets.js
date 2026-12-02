@@ -59,7 +59,7 @@ function open({ modDir, gameDir, light = false }) {
   /** The backup of a file a mods build wrote (null when the file on disk is the game's own). */
   const backupOf = (file) => {
     const rec = state.files[file];
-    if (!rec) return null;
+    if (!rec || !rec.backup) return null; // (a pack a build added has no original)
     try {
       if (files.sha256(fs.readFileSync(file)) !== rec.builtSha) return null;
     } catch {
@@ -199,7 +199,7 @@ function open({ modDir, gameDir, light = false }) {
     const cached = files.cachePath(gameDir, 'default_package', name);
     if (fs.existsSync(cached)) return backupOf(cached) || cached;
     const builtIn = path.join(gameDir, 'AzurPromiliaJP_Data', 'StreamingAssets', '.res', 'default_package', `${name}.r`);
-    return fs.existsSync(builtIn) ? builtIn : null;
+    return fs.existsSync(builtIn) ? backupOf(builtIn) || builtIn : null; // (one an older build changed in place)
   };
   const bundles = new Map();
   const order = [];

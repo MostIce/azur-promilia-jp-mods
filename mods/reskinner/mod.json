@@ -22,6 +22,7 @@
   "modbuild.js",
   "modbuild-height.js",
   "modbuild-math.js",
+  "modbuild-merge.js",
   "modbuild-mesh.js",
   "modbuild-npz.js",
   "modbuild-pack.js",

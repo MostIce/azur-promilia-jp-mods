@@ -130,40 +130,140 @@ async function prepare({ settings, dir, log }) {
   if (!list.length) return {};
   const customDirs = customExports(dir, list); // the saved custom outfits the reskins show
   const out = path.join(own, 'stage');
-  const outCustom = path.join(own, 'stage-custom');
   const lastFile = path.join(own, 'last-stage.json');
-  const key = JSON.stringify([list.map((r) => [r.character, r.outfit]), customDirs.map((d) => [d, folderDigest(d)]), gameKey(modDir, gameDir), CATALOG_VERSION, MODBUILD_VERSION]);
-  const planOf = (d) => {
+  const game = gameKey(modDir, gameDir);
+  const key = JSON.stringify([list.map((r) => [r.character, r.outfit]), game, CATALOG_VERSION]);
+  const result = (stage, custom) => {
+    const dirs = [stage, ...custom].filter(Boolean);
+    return dirs.length ? { inputs: { stage, custom }, fingerprint: sha(JSON.stringify(dirs.map(planOf))) } : {};
+  };
+  // the unit table: reused while the reskins and the game are the same
+  let stage = null;
+  try {
+    const last = JSON.parse(fs.readFileSync(lastFile, 'utf8'));
+    if (last.key === key && (last.plan ? planOf(out) === last.plan : true)) stage = { dir: last.plan ? out : null };
+  } catch {}
+  if (!stage) {
+    const catalog = await catalogOf(dir, log);
+    const r = await work(dir, 'stage', { reskins: list, rows: labelled(dir, catalog).appearances, out }, log);
+    stage = { dir: r.stage ? out : null };
+    fs.writeFileSync(lastFile, JSON.stringify({ key, plan: stage.dir && planOf(out) }));
+    log(`Reskinner: ${list.length} reskin${list.length > 1 ? 's' : ''} staged (${r.changed} unit table cells).`);
+  }
+  const custom = customDirs.length ? await customStages(dir, customDirs, game, log) : [];
+  return result(stage.dir, custom);
+}
+
+const MODBUILD_VERSION = 2; // bump when modbuild.js changes what it builds (2: built-in packs added to the cache)
+
+const planOf = (d) => {
+  try {
+    return sha(fs.readFileSync(path.join(d, 'plan.json')));
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The custom outfits' game files, one build per outfit (data\reskinner\custom-builds\<key>), so
+ * changing one outfit rebuilds only that one, and an outfit switched off and on again is reused.
+ * Outfits whose builds change the same game files are built together instead (also kept). The
+ * builds used now and the two used most recently before are kept. Returns the staged folders.
+ */
+async function customStages(dir, exportDirs, game, log) {
+  const { own } = where(dir);
+  const root = path.join(own, 'custom-builds');
+  fs.rmSync(path.join(own, 'stage-custom'), { recursive: true, force: true }); // the single build of 0.3.0 candidates
+  const keyOf = (dirs) => sha(JSON.stringify([dirs.map((d) => [path.basename(path.dirname(path.dirname(d))), folderDigest(d)]), game, MODBUILD_VERSION])).slice(0, 24);
+  const packsOf = (d) => {
     try {
-      return sha(fs.readFileSync(path.join(d, 'plan.json')));
+      return JSON.parse(fs.readFileSync(path.join(d, 'plan.json'), 'utf8')).files.map((f) => f.path).filter((p) => p.endsWith('.r'));
     } catch {
       return null;
     }
   };
-  const result = (stages) => {
-    const inputs = Object.fromEntries(Object.entries(stages).filter(([, d]) => d));
-    return Object.keys(inputs).length ? { inputs, fingerprint: sha(JSON.stringify(Object.values(inputs).map(planOf))) } : {};
-  };
-  try {
-    const last = JSON.parse(fs.readFileSync(lastFile, 'utf8'));
-    const same = (d, want) => (want ? planOf(d) === want : true);
-    if (last.key === key && same(out, last.plan) && same(outCustom, last.custom)) return result({ stage: last.plan && out, custom: last.custom && outCustom });
-  } catch {}
-  const catalog = await catalogOf(dir, log);
-  const r = await work(dir, 'stage', { reskins: list, rows: labelled(dir, catalog).appearances, out }, log);
-  let built = null;
-  if (customDirs.length) {
+  // a build of `dirs` (made when missing or incomplete): its folder, or null when it changes nothing
+  const buildOf = async (dirs) => {
+    const out = path.join(root, keyOf(dirs));
+    const done = path.join(out, 'built.json');
+    try {
+      const b = JSON.parse(fs.readFileSync(done, 'utf8'));
+      if (!b.stage || planOf(b.stage) === b.plan) {
+        fs.utimesSync(done, new Date(), new Date()); // used now
+        return b.stage;
+      }
+    } catch {}
     const started = Date.now();
-    built = await work(dir, 'build-custom', { modDirs: customDirs, out: outCustom }, log);
-    log(`Reskinner: built ${customDirs.length} custom outfit${customDirs.length > 1 ? 's' : ''} into the game files in ${((Date.now() - started) / 1000).toFixed(1)} s.`);
+    fs.rmSync(out, { recursive: true, force: true });
+    const r = await work(dir, 'build-custom', { modDirs: dirs, out: path.join(out, 'stage') }, log);
+    const stagedDir = r.stage ? path.join(out, 'stage') : null;
+    fs.mkdirSync(out, { recursive: true });
+    fs.writeFileSync(done, JSON.stringify({ stage: stagedDir, plan: stagedDir && planOf(stagedDir), outfits: dirs }));
+    const names = dirs.map((d) => path.basename(path.dirname(path.dirname(d)))).join(' + ');
+    log(`Reskinner: built ${names} into the game files in ${((Date.now() - started) / 1000).toFixed(1)} s.`);
+    return stagedDir;
+  };
+  // each outfit alone; outfits whose builds share a pack are grouped (union of overlaps)
+  const singles = [];
+  for (const d of exportDirs) singles.push(await buildOf([d]));
+  const group = exportDirs.map((_, i) => i);
+  const find = (i) => (group[i] === i ? i : (group[i] = find(group[i])));
+  const owner = new Map();
+  singles.forEach((s, i) => {
+    for (const p of (s && packsOf(s)) || []) {
+      if (owner.has(p)) group[find(i)] = find(owner.get(p));
+      else owner.set(p, i);
+    }
+  });
+  // outfits whose builds share packs (not bundles): their single builds merged, no building again
+  const mergedOf = async (members) => {
+    const out = path.join(root, `m-${keyOf(members.map((i) => exportDirs[i]))}`);
+    const done = path.join(out, 'built.json');
+    const parts = members.map((i) => [singles[i], planOf(singles[i])]);
+    try {
+      const b = JSON.parse(fs.readFileSync(done, 'utf8'));
+      if (JSON.stringify(b.parts) === JSON.stringify(parts) && (!b.stage || planOf(b.stage) === b.plan)) {
+        fs.utimesSync(done, new Date(), new Date());
+        return b.stage;
+      }
+    } catch {}
+    const started = Date.now();
+    fs.rmSync(out, { recursive: true, force: true });
+    const r = await work(dir, 'merge-custom', { stages: members.map((i) => singles[i]), out: path.join(out, 'stage') }, log);
+    if (!r.stage) {
+      log('Reskinner: these custom outfits change the same game files; building them together.');
+      return null;
+    }
+    fs.writeFileSync(done, JSON.stringify({ stage: r.stage, plan: planOf(r.stage), parts }));
+    log(`Reskinner: put ${members.length} custom outfits together (${r.packs} packs) in ${((Date.now() - started) / 1000).toFixed(1)} s.`);
+    return r.stage;
+  };
+  const stages = [];
+  const groups = new Map();
+  exportDirs.forEach((d, i) => {
+    const g = find(i);
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(i);
+  });
+  for (const members of groups.values()) {
+    const s = members.length === 1 ? singles[members[0]] : (await mergedOf(members)) || (await buildOf(members.map((i) => exportDirs[i])));
+    if (s) stages.push(s);
   }
-  const stages = { stage: r.stage ? out : null, custom: built && built.stage ? outCustom : null };
-  fs.writeFileSync(lastFile, JSON.stringify({ key, plan: stages.stage && planOf(out), custom: stages.custom && planOf(outCustom) }));
-  log(`Reskinner: ${list.length} reskin${list.length > 1 ? 's' : ''} staged (${r.changed} unit table cells).`);
-  return result(stages);
+  // keep the builds in use and the two most recently used others
+  try {
+    const used = new Set(stages.map((s) => path.basename(path.dirname(s))));
+    exportDirs.forEach((d) => used.add(keyOf([d])));
+    const others = fs.readdirSync(root).filter((k) => !used.has(k)).map((k) => {
+      let t = 0;
+      try {
+        t = fs.statSync(path.join(root, k, 'built.json')).mtimeMs;
+      } catch {}
+      return { k, t };
+    }).sort((a, b) => b.t - a.t);
+    for (const { k } of others.slice(2)) fs.rmSync(path.join(root, k), { recursive: true, force: true });
+  } catch {}
+  return stages;
 }
-
-const MODBUILD_VERSION = 1; // bump when modbuild.js changes what it builds
 
 /** A folder's identity: every file's path and content (a custom version's saved export). */
 function folderDigest(folder) {
@@ -374,7 +474,7 @@ function tidyModels(dir, keep) {
 
 /** The staged files (the unit table; the custom outfits' files), written by the core with the other mods' edits. */
 const edits = ({ inputs }) => {
-  const dirs = inputs ? [inputs.stage, inputs.custom].filter(Boolean) : [];
+  const dirs = inputs ? [inputs.stage, ...[].concat(inputs.custom || [])].filter(Boolean) : [];
   return dirs.length ? { 'asset-packs': (editor) => dirs.forEach((d) => editor.add(d)) } : {};
 };
 

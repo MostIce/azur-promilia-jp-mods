@@ -191,6 +191,26 @@ if (workerData.job === 'previews') {
       fs.renameSync(staging, d.out);
       result.stage = d.out;
     } else fs.rmSync(staging, { recursive: true, force: true });
+  } else if (d.job === 'merge-custom') {
+    // single custom outfit builds put together (modbuild-merge.js); { stage: null } when they
+    // change the same bundles and must be built together
+    const staging = `${d.out}.writing`;
+    fs.rmSync(staging, { recursive: true, force: true });
+    let merged;
+    try {
+      merged = require('./modbuild-merge').merge(A, d.stages, staging);
+    } catch (e) {
+      fs.rmSync(staging, { recursive: true, force: true });
+      throw e;
+    }
+    fs.rmSync(d.out, { recursive: true, force: true });
+    if (merged) {
+      fs.renameSync(staging, d.out);
+      result = { ...merged, stage: d.out };
+    } else {
+      fs.rmSync(staging, { recursive: true, force: true });
+      result = { stage: null };
+    }
   } else if (d.job === 'stage') {
     result = require('./build').stage(A, { reskins: d.reskins, rows: d.rows, outDir: d.out });
   } else {

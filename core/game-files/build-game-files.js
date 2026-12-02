@@ -10,8 +10,8 @@
 //   'static-text-config'  default_package: the fixed interface labels (buttons, toggles)
 //   'camera-config'      default_package: the camera prefabs (fade fields and the pitch clamp)
 //   'asset-packs'         whole packs a mod staged (the Reskinner's unit table):
-//                         each pack replaces its original (in the download cache, or
-//                         a pack the game installed in StreamingAssets), and the staged
+//                         each pack replaces its original in the download cache, or is
+//                         added there under a new name (never StreamingAssets), and the staged
 //                         manifest's bundle and asset records are merged into the core's manifest
 // When the rebuilt label bundle no longer fits in its old place it is added at the end of its
 // pack, and its entry in default_package's manifest (+ .hash) is pointed at it.
@@ -31,6 +31,7 @@ const originals = require('./originals-and-backups');
 
 const EDITABLE = ['string-pool', 'static-text-config', 'camera-config', 'asset-packs'];
 const STAGED = 'asset-pack'; // the state.json role of a pack written from staged files
+const ADDED = 'asset-pack-added'; // a staged pack the game did not have (no original; deleted to restore)
 
 // ---------------------------------------------------------------- opening the game
 
@@ -174,17 +175,11 @@ async function applyStage(stageDir, outputs, ctx) {
     throw new Error(`The staged models in ${stageDir} are missing or damaged (${e.message}). Apply changes again.`);
   }
   // manifests first: a pack is checked against its package's original manifest
-  const builtIn = path.join(gameDir, 'AzurPromiliaJP_Data', 'StreamingAssets', '.res');
-  const inside = (rel) => rel[0] !== '..' && !path.isAbsolute(rel[0]);
   const list = (plan.files || []).map((f) => {
     const file = path.resolve(gameDir, f.path);
     const rel = path.relative(res, file).split(path.sep);
-    if (inside(rel) && rel.length === 3) return { ...f, file, pkg: rel[0], folder: rel[1], name: rel[2] };
-    // a pack the game installed with itself (StreamingAssets\.res\<package>\<pack>.r, not
-    // downloaded): it is changed where it is, as LUK.GG Studio does
-    const own = path.relative(builtIn, file).split(path.sep);
-    if (inside(own) && own.length === 2 && own[1].endsWith('.r')) return { ...f, file, pkg: own[0], folder: 'BundleFiles', name: own[1] };
-    throw new Error(`The staged file ${f.path} is not in the game's download cache.`);
+    if (rel[0] === '..' || path.isAbsolute(rel[0]) || rel.length !== 3) throw new Error(`The staged file ${f.path} is not in the game's download cache.`);
+    return { ...f, file, pkg: rel[0], folder: rel[1], name: rel[2] };
   });
   list.sort((a, b) => (b.folder === 'ManifestFiles') - (a.folder === 'ManifestFiles'));
   let packCount = 0;
@@ -202,6 +197,22 @@ async function applyStage(stageDir, outputs, ctx) {
       records += merged.records;
     } else if (f.folder === 'BundleFiles' && f.name.endsWith('.r')) {
       if (outputs.some(([t]) => t.file === f.file)) throw new Error(`${f.name} is changed by two mods at once (a staged model and another edit).`);
+      if (f.added) {
+        // a new pack (a changed copy of one the game installed in StreamingAssets, which the
+        // official launcher checks): it goes in the download cache under its own name, which the
+        // staged manifest gives the pack. It is deleted when no build uses it any more.
+        const rec = ctx.state.files[f.file];
+        let cur = null;
+        try {
+          cur = fs.readFileSync(f.file);
+        } catch {}
+        if (cur && !(rec && rec.added && rec.builtSha === files.sha256(cur))) throw new Error(`${f.name} is already in the game's download cache, so the mods cannot add it.`);
+        const merged = manifest.parse((await manifestOutput(outputs, f.pkg, ctx))[1]);
+        if (!manifest.packs(merged).some((x) => `${x.name}.r` === f.name)) throw stale(f.name);
+        outputs.push([{ file: f.file, pkg: f.pkg, name: f.name, role: ADDED, added: true }, data, null, true]);
+        packCount++;
+        continue;
+      }
       const m = manifest.parse((await manifestOutput(outputs, f.pkg, ctx))[2]);
       const p = manifest.packs(m).find((x) => `${x.name}.r` === f.name);
       if (!p) throw stale(f.name);
@@ -449,6 +460,11 @@ async function build(opts) {
     originals.writeGameFile(target, data, log, gameDir);
     if (built) originals.recordBuilt(state, target, data, original);
     else delete state.files[target.file];
+  }
+  // Packs an earlier build added that this one does not use: deleted, now that the manifests
+  // written above no longer name them (one that changed since is left alone).
+  for (const [file, rec] of Object.entries(state.files)) {
+    if (rec.added && !outputs.some(([t]) => t.file === file)) originals.removeAdded(file, rec, log, gameDir);
   }
   // Records of files that are no longer targets (renamed by a game update) are dropped:
   // the game no longer reads those files.

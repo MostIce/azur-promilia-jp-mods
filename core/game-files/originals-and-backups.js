@@ -146,6 +146,11 @@ async function readOnlyOriginal(target, buf, log, { dataDir, state } = {}) {
 /** Record a file a build wrote, so the next build recognises it and can restore its original. */
 function recordBuilt(state, target, data, original) {
   const st = fs.statSync(target.file);
+  if (target.added) {
+    // a file the game did not have: no original, deleted to restore (removeAdded)
+    state.files[target.file] = { role: target.role, added: true, backup: null, builtSha: files.sha256(data), originalSha: null, size: st.size, mtimeMs: st.mtimeMs };
+    return;
+  }
   state.files[target.file] = {
     role: target.role,
     backup: backupRel(target),
@@ -159,7 +164,13 @@ function recordBuilt(state, target, data, original) {
 
 /** Write a game file (and its .hash file, for a manifest) unless it already has these bytes. */
 function writeGameFile(target, data, log, gameDir) {
-  if (fs.readFileSync(target.file).equals(data)) return false;
+  let cur = null;
+  try {
+    cur = fs.readFileSync(target.file);
+  } catch (e) {
+    if (!target.added) throw e; // only an added pack may be new
+  }
+  if (cur && cur.equals(data)) return false;
   log(`Writing ${path.relative(gameDir, target.file)}`);
   files.writeAtomic(target.file, data);
   if (target.hashFile) files.writeAtomic(target.hashFile, md5(data));
@@ -168,11 +179,35 @@ function writeGameFile(target, data, log, gameDir) {
 
 // ---------------------------------------------------------------- restore and clean up
 
+/** Delete a pack a build added (its record: rec.added), unless it changed since. Returns true when deleted. */
+function removeAdded(file, rec, log = () => {}, gameDir = null) {
+  let cur;
+  try {
+    cur = fs.readFileSync(file);
+  } catch {
+    return false;
+  }
+  if (files.sha256(cur) !== rec.builtSha) {
+    log(`${path.basename(file)} has changed since it was built; leaving it as it is.`);
+    return false;
+  }
+  log(`Deleting ${gameDir ? path.relative(gameDir, file) : path.basename(file)} (added by an earlier build)`);
+  fs.unlinkSync(file);
+  return true;
+}
+
 /** Put every file a build wrote back to its original (Remove all mods). Returns how many. */
 function restoreAll({ dataDir, log = () => {} }) {
   const state = loadState(dataDir);
   let restored = 0;
-  for (const [file, rec] of Object.entries(state.files)) {
+  // the originals first (the manifests then no longer name the added packs), then the added packs
+  const entries = Object.entries(state.files).sort(([, a], [, b]) => Boolean(a.added) - Boolean(b.added));
+  for (const [file, rec] of entries) {
+    if (rec.added) {
+      if (removeAdded(file, rec, log)) restored++;
+      delete state.files[file];
+      continue;
+    }
     let cur;
     try {
       cur = fs.readFileSync(file);
@@ -243,8 +278,8 @@ function walkFiles(dir) {
  */
 function deleteOldBackups({ dataDir, current, state, log = () => {} }) {
   const root = path.join(dataDir, BACKUPS);
-  const keep = new Set(current.map((t) => path.resolve(dataDir, backupRel(t)).toLowerCase()));
-  for (const rec of Object.values(state.files)) keep.add(path.resolve(dataDir, rec.backup).toLowerCase());
+  const keep = new Set(current.filter((t) => !t.added).map((t) => path.resolve(dataDir, backupRel(t)).toLowerCase()));
+  for (const rec of Object.values(state.files)) if (rec.backup) keep.add(path.resolve(dataDir, rec.backup).toLowerCase());
   let deleted = 0;
   let bytes = 0;
   for (const file of walkFiles(root)) {
@@ -284,6 +319,7 @@ module.exports = {
   recordBuilt,
   writeGameFile,
   restoreAll,
+  removeAdded,
   earlierBuilt,
   deleteOldBackups,
 };
