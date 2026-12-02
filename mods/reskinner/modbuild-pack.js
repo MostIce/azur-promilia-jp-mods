@@ -14,32 +14,27 @@ function originalPack(A, name) {
     path.join(A.gameDir, 'AzurPromiliaJP_Data', 'StreamingAssets', '.res', 'default_package', name + '.r');
 }
 
-// A pack's name is its 16-byte key: two u64 halves, each written in base 38 (yooasset-manifest.js).
+// A pack record names its pack twice (the game's YooAsset reads both): its file name ("<id>.r")
+// at 0 and its id at 16. Each is 16 bytes: the string in base 38 (yooasset-manifest.js), its last
+// 12 characters in the second u64 and the rest in the first (as in all 9,348 of the game's packs).
 const ALPHABET = '\x000123456789abcdefghijklmnopqrstuvwxyz.';
-function half(v) {
-  let s = '';
-  for (; v; v /= 38n) s = ALPHABET[Number(v % 38n)] + s;
-  return s;
+function encode(text) {
+  const num = (s) => [...s].reduce((v, c) => v * 38n + BigInt(ALPHABET.indexOf(c)), 0n);
+  return [num(text.slice(0, -12)), num(text.slice(-12))];
 }
 
 /**
- * A new pack name for the changed copy of `name`: the same for the same pack (so a rebuild
- * replaces its own file), 11 + 11 characters of 0-9a-z, never a name the game uses.
+ * A new pack id for the changed copy of pack `name`: the same for the same pack (so a rebuild
+ * replaces its own file), 22 characters of 0-9a-z, never a name the game uses.
+ * Returns { name, file: [u64, u64], id: [u64, u64] } for the record's two keys.
  */
 function addedName(name, taken, exists) {
   for (let salt = 0; ; salt++) {
     const h = crypto.createHash('sha256').update(`luk-reskinner:${name}:${salt}`).digest();
-    const value = (at) => {
-      let v = 0n;
-      for (let i = 0; i < 11; i++) v = v * 38n + BigInt(1 + (h[at + i] % 36));
-      return v;
-    };
-    const a = value(0);
-    const b = value(11);
-    const full = half(a) + half(b);
-    if (!taken.has(full) && !exists(full)) {
-      taken.add(full);
-      return { a, b, name: full };
+    const id = [...h.subarray(0, 22)].map((x) => ALPHABET[1 + (x % 36)]).join('');
+    if (!taken.has(id) && !exists(id)) {
+      taken.add(id);
+      return { name: id, file: encode(`${id}.r`), id: encode(id) };
     }
   }
 }
@@ -83,7 +78,7 @@ function stage(A, changed, outDir, report) {
   if (fs.readdirSync(outDir).length) throw new Error('The build output directory must be empty.');
   const plan = { files: [] };
   // before: the original bytes, or null for a file the game does not have (an added pack)
-  function put(file, before, after) {
+  function put(file, before, after, extra = {}) {
     if (before && after.equals(before)) return;
     if (!relative(A.gameDir, file)) throw new Error('Stage target is outside the game directory.');
     const rel = path.relative(A.gameDir, file);
@@ -91,7 +86,7 @@ function stage(A, changed, outDir, report) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, after, { flag: 'wx' });
     plan.files.push({ path: rel.split(path.sep).join('/'), sha256_original: before ? digest('sha256', before) : null,
-      sha256_new: digest('sha256', after), bytes: after.length, ...(before ? {} : { added: true }) });
+      sha256_new: digest('sha256', after), bytes: after.length, ...(before ? {} : { added: true }), ...extra });
   }
   const updated = packs.size ? Buffer.from(m.buf) : m.buf;
   const taken = new Set(manifest.packs(m).map((x) => x.name));
@@ -139,10 +134,12 @@ function stage(A, changed, outDir, report) {
     if (builtIn) {
       // (the cache may hold this name from the last build: the core replaces its own file)
       const key = addedName(p.name, taken, (name) => fs.existsSync(path.join(A.gameDir, 'AzurPromiliaJP_Data', 'StreamingAssets', '.res', 'default_package', name + '.r')));
-      updated.writeBigUInt64LE(key.a, rec + 16);
-      updated.writeBigUInt64LE(key.b, rec + 24);
+      updated.writeBigUInt64LE(key.file[0], rec);
+      updated.writeBigUInt64LE(key.file[1], rec + 8);
+      updated.writeBigUInt64LE(key.id[0], rec + 16);
+      updated.writeBigUInt64LE(key.id[1], rec + 24);
       const added = A.files.cachePath(A.gameDir, 'default_package', key.name);
-      put(added, null, output);
+      put(added, null, output, { replaces: p.name }); // (named in the game's log when it fails)
       report.packs.push(path.basename(added));
     } else {
       put(file, original, output);

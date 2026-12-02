@@ -686,6 +686,7 @@
       return;
     }
     if (s.error) line('lukmods-error-text', s.error);
+    if (s.gameLog) line('lukmods-warn-text', s.gameLog.text);
     for (const w of s.warnings || []) line('lukmods-warn-text', w);
   }
 
@@ -762,6 +763,7 @@
     let state = '';
     if (working(s) && (!popupOpen || s.activity === 'background')) [text, state] = [`${LABELS[s.activity] || 'Working…'}${s.frac ? ` ${Math.round(s.frac * 100)}%` : ''}`, 'lukmods-working'];
     else if (!s.busy && s.error && s.activity === 'background') [text, state] = ["Couldn't update game files (open Mods)", 'lukmods-failed'];
+    else if (!s.busy && s.gameLog) [text, state] = ['The game could not load some mod files (open Mods)', 'lukmods-failed'];
     line.textContent = text;
     line.classList.toggle('lukmods-working', state === 'lukmods-working');
     line.classList.toggle('lukmods-failed', state === 'lukmods-failed');

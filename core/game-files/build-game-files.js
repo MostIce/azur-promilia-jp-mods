@@ -209,7 +209,7 @@ async function applyStage(stageDir, outputs, ctx) {
         if (cur && !(rec && rec.added && rec.builtSha === files.sha256(cur))) throw new Error(`${f.name} is already in the game's download cache, so the mods cannot add it.`);
         const merged = manifest.parse((await manifestOutput(outputs, f.pkg, ctx))[1]);
         if (!manifest.packs(merged).some((x) => `${x.name}.r` === f.name)) throw stale(f.name);
-        outputs.push([{ file: f.file, pkg: f.pkg, name: f.name, role: ADDED, added: true }, data, null, true]);
+        outputs.push([{ file: f.file, pkg: f.pkg, name: f.name, role: ADDED, added: true, replaces: typeof f.replaces === 'string' ? f.replaces : null }, data, null, true]);
         packCount++;
         continue;
       }

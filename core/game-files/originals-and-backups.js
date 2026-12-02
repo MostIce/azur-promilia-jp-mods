@@ -148,7 +148,7 @@ function recordBuilt(state, target, data, original) {
   const st = fs.statSync(target.file);
   if (target.added) {
     // a file the game did not have: no original, deleted to restore (removeAdded)
-    state.files[target.file] = { role: target.role, added: true, backup: null, builtSha: files.sha256(data), originalSha: null, size: st.size, mtimeMs: st.mtimeMs };
+    state.files[target.file] = { role: target.role, added: true, replaces: target.replaces || null, backup: null, builtSha: files.sha256(data), originalSha: null, size: st.size, mtimeMs: st.mtimeMs };
     return;
   }
   state.files[target.file] = {

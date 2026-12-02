@@ -32,7 +32,7 @@ let dataDir;
 let config;
 let mods = [];
 // activity / activityMod: what started the current (or last) work; see applyAll()
-let status = { busy: false, phase: 'idle', text: '', frac: 0, error: null, warnings: [], activity: null, activityMod: null };
+let status = { busy: false, phase: 'idle', text: '', frac: 0, error: null, warnings: [], activity: null, activityMod: null, gameLog: null };
 // files of the newest release that differ from this install
 let available = { files: [], checked: null, error: null, version: null, held: null };
 let needsRestart = false;
@@ -460,8 +460,31 @@ async function buildNow({ online = false, reason = '', changes = [] } = {}) {
  * 'apply' (the popup's Apply changes), 'update' (installing updates) or 'background' (launcher
  * start or game start: on the line above the game version).
  */
+/**
+ * The game's own log since the last build: files the game could not load. Checked at launcher start
+ * (also when the launcher closed itself after starting the game). Files the mods changed among
+ * them are shown in the popup and above the game version until the next applied change; every
+ * failure is written to log.txt.
+ */
+function checkGameLog() {
+  try {
+    const state = builder.loadState(dataDir);
+    const r = require('../game-files/game-log').check({ home: electron.app.getPath('home'), since: Date.parse(state.updated) || 0, state });
+    if (!r) return;
+    const ours = r.failed.filter((f) => f.mods);
+    log(`Game log (${r.file}, ${r.at}): the game could not load ${r.failed.length} file(s); ${ours.length} of them changed by the mods: ${r.failed.slice(0, 40).map((f) => `${f.name}${f.mods ? ' (mods)' : ''} x${f.count}`).join(', ')}`);
+    for (const line of r.examples) log(`  game: ${line}`);
+    if (ours.length) {
+      setStatus({ gameLog: { at: r.at, count: ours.length, text: `In its last session (${new Date(r.at).toLocaleString()}) the game could not load ${ours.length} file${ours.length > 1 ? 's' : ''} the mods changed, so it may have stopped on a loading screen. Switch off your latest change (for example a custom outfit) and apply. Details are in log.txt.` } });
+    }
+  } catch (e) {
+    log(`The game log could not be checked: ${e.message}`);
+  }
+}
+
 function applyAll(opts = {}) {
   const activity = opts.changes && opts.changes.length ? 'apply' : 'background';
+  if (activity === 'apply') setStatus({ gameLog: null }); // a new change: the old session's problem may be gone
   const activityMod = null;
   return exclusive(async () => {
     setStatus({ busy: true, error: null, warnings: [], phase: 'start', text: 'Starting', frac: 0, activity, activityMod });
@@ -726,6 +749,7 @@ function injectWindow(win) {
  * opens) install mod-only updates with Auto-update on, and only notify about core updates.
  */
 async function startupCheck() {
+  checkGameLog(); // before a build moves state.updated past the session it ran with
   try {
     await applyAll({ reason: 'launcher start' });
   } catch {}

@@ -161,7 +161,7 @@ async function prepare({ settings, dir, log, progress = () => {} }) {
   return result(stage.dir, custom);
 }
 
-const MODBUILD_VERSION = 2; // bump when modbuild.js changes what it builds (2: built-in packs added to the cache)
+const MODBUILD_VERSION = 3; // bump when modbuild.js changes what it builds (3: an added pack's file name key too)
 
 const planOf = (d) => {
   try {

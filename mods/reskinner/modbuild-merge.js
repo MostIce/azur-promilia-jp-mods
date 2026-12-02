@@ -73,7 +73,7 @@ function merge(A, stageDirs, outDir) {
       const name = manifest.pack(b.m, pack).name;
       const f = fileOf(b, name);
       if (!f) throw new Error(`A custom outfit build is missing ${name}.r.`);
-      put(f.path, fs.readFileSync(path.join(b.dir, f.path)), { sha256_original: f.sha256_original, ...(f.added ? { added: true } : {}) });
+      put(f.path, fs.readFileSync(path.join(b.dir, f.path)), { sha256_original: f.sha256_original, ...(f.added ? { added: true, replaces: f.replaces } : {}) });
       copyRecord(b, 'packs', pack);
       for (const [i, k] of bundleOwner) if (k === list[0] && manifest.bundle(base, i).pack === pack) copyRecord(b, 'bundles', i);
       continue;
@@ -95,7 +95,7 @@ function merge(A, stageDirs, outDir) {
       const b = builds[k];
       const f = fileOf(b, name);
       if (!f) throw new Error(`A custom outfit build is missing ${name}.r.`);
-      entry = entry || { sha256_original: f.sha256_original, ...(f.added ? { added: true } : {}) };
+      entry = entry || { sha256_original: f.sha256_original, ...(f.added ? { added: true, replaces: f.replaces } : {}) };
       const rec = manifest.bundle(b.m, i);
       const blob = Buffer.alloc(rec.size);
       const fd = fs.openSync(path.join(b.dir, f.path), 'r');
