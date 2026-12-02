@@ -134,6 +134,49 @@ if (workerData.job === 'previews') {
     fs.writeFileSync(`${d.out}.writing`, glb);
     fs.renameSync(`${d.out}.writing`, d.out);
     result = { file: d.out, bytes: glb.length };
+  } else if (d.job === 'editor-data') {
+    // a custom version for the AP editor window: the outfit as LUK.GG Studio exports it, the
+    // original weights its proportion preview restores, and the outfit's test animations
+    const E = require('./editor-data');
+    const glb = require('./models').exportGlb(A, d.parts, { rigged: true, studio: true });
+    fs.mkdirSync(path.dirname(d.glb), { recursive: true });
+    fs.writeFileSync(`${d.glb}.writing`, glb);
+    fs.renameSync(`${d.glb}.writing`, d.glb);
+    // records of this game build only (an update can change the meshes)
+    const build = path.basename(A.manifestFile, '.bytes');
+    const store = path.join(d.bindingsStore, build);
+    try {
+      for (const old of fs.readdirSync(d.bindingsStore)) if (old !== build) fs.rmSync(path.join(d.bindingsStore, old), { recursive: true, force: true });
+    } catch {}
+    const records = E.bindings(A, d.parts, glb, store);
+    E.writeBindings(store, d.bindingsFile, { build });
+    // the test animations: made in a staging folder and published whole, marked with the game
+    // build (a failure part-way leaves no folder that looks complete)
+    let motions = 'none';
+    if (d.motionsDir) {
+      const marker = path.join(d.motionsDir, '.complete');
+      let have = false;
+      try {
+        have = fs.readFileSync(marker, 'utf8') === build;
+      } catch {}
+      if (have) motions = 'kept';
+      else {
+        const staging = `${d.motionsDir}.writing`;
+        fs.rmSync(staging, { recursive: true, force: true });
+        motions = E.motions(A, d.parts, d.ids, staging).length;
+        fs.writeFileSync(path.join(staging, '.complete'), build);
+        fs.rmSync(d.motionsDir, { recursive: true, force: true });
+        fs.renameSync(staging, d.motionsDir);
+      }
+    }
+    // the outfit's height for the editor when Studio's list does not have it (measured as Studio
+    // measures a previously unlisted appearance)
+    let height = 'listed';
+    if (d.heights) height = E.ensureHeight(A, d.parts, d.heights, { ...d.heightRow, build });
+    result = { glb: d.glb, bytes: glb.length, bindings: records, motions, height };
+  } else if (d.job === 'build-custom') {
+    // the saved custom outfits' edits built into the game's files (LUK.GG Studio's builder, modbuild.js)
+    result = await require('./modbuild').build(A, d.modDirs, { outDir: d.out, log });
   } else if (d.job === 'stage') {
     result = require('./build').stage(A, { reskins: d.reskins, rows: d.rows, outDir: d.out });
   } else {

@@ -40,10 +40,12 @@ function stage(A, { reskins, rows, outDir }) {
   const donorsUsed = new Map();
   for (const r of reskins) {
     const source = byVariant.get(r.character);
-    const [kind, variant] = String(r.outfit).split(':');
+    // 'v:<outfit>' or a custom version 'e:<outfit>#<n>': the unit rows take <outfit>'s model; a
+    // custom version's edits are built into that outfit's own files (modbuild.js, reskinner.js)
+    const [kind, rest] = String(r.outfit).split(':');
+    const variant = kind === 'e' ? String(rest).split('#')[0] : rest;
     const target = byVariant.get(variant);
-    if (!source || !target) throw new Error(`${r.from || r.character} → ${r.to || r.outfit}: that outfit is no longer in the game. Choose it again.`);
-    if (kind !== 'v') throw new Error(`${target.label}: custom versions are not supported yet.`);
+    if (!source || !target || (kind !== 'v' && kind !== 'e')) throw new Error(`${r.from || r.character} → ${r.to || r.outfit}: that outfit is no longer in the game. Choose it again.`);
     if (target.variant === source.variant) continue;
     if (!source.targets.includes(target.variant)) throw new Error(`${target.label} cannot replace ${source.label}: their rigs or animations do not match.`);
     if (byVariant.get(target.variant) && reskins.some((x) => x.character === target.variant && x.outfit !== `v:${target.variant}`)) {
