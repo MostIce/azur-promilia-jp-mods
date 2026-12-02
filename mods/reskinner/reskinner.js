@@ -181,6 +181,14 @@ async function customStages(dir, exportDirs, game, log, { progress = () => {}, n
   const { own } = where(dir);
   const root = path.join(own, 'custom-builds');
   fs.rmSync(path.join(own, 'stage-custom'), { recursive: true, force: true }); // the single build of 0.3.0 candidates
+  // a cached build's files are all there, at the sizes its plan records (the core checks their hashes)
+  const complete = (d) => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(d, 'plan.json'), 'utf8')).files.every((f) => fs.statSync(path.join(d, f.path)).size === f.bytes);
+    } catch {
+      return false;
+    }
+  };
   const keyOf = (dirs) => sha(JSON.stringify([dirs.map((d) => [path.basename(path.dirname(path.dirname(d))), folderDigest(d)]), game, MODBUILD_VERSION])).slice(0, 24);
   const packsOf = (d) => {
     try {
@@ -196,7 +204,7 @@ async function customStages(dir, exportDirs, game, log, { progress = () => {}, n
     const done = path.join(out, 'built.json');
     try {
       const b = JSON.parse(fs.readFileSync(done, 'utf8'));
-      if (!b.stage || planOf(b.stage) === b.plan) {
+      if (!b.stage || (planOf(b.stage) === b.plan && complete(b.stage))) {
         fs.utimesSync(done, new Date(), new Date()); // used now
         return b.stage;
       }
@@ -237,7 +245,7 @@ async function customStages(dir, exportDirs, game, log, { progress = () => {}, n
     const parts = members.map((i) => [singles[i], planOf(singles[i])]);
     try {
       const b = JSON.parse(fs.readFileSync(done, 'utf8'));
-      if (JSON.stringify(b.parts) === JSON.stringify(parts) && (!b.stage || planOf(b.stage) === b.plan)) {
+      if (JSON.stringify(b.parts) === JSON.stringify(parts) && (!b.stage || (planOf(b.stage) === b.plan && complete(b.stage)))) {
         fs.utimesSync(done, new Date(), new Date());
         return b.stage;
       }
@@ -627,7 +635,26 @@ except Exception as e:
 // customs\<variant>\<n>.glb    the outfit as last saved in Blender (first a copy of its preview)
 // customs\<variant>\<n>.blend  the Blender file it is saved from
 
-const customsDir = (dir) => path.join(where(dir).own, 'customs');
+const customsDir = (dir) => {
+  const d = path.join(where(dir).own, 'customs');
+  restoreKept(dir, d);
+  return d;
+};
+
+// Custom outfits that Remove all mods kept (<mod folder>-kept\data\reskinner\customs, see
+// core/install/revert-all.js): moved back once, when this mod folder has none of its own.
+let keptChecked = false;
+function restoreKept(dir, d) {
+  if (keptChecked) return;
+  keptChecked = true;
+  try {
+    const kept = path.join(`${where(dir).modDir}-kept`, 'data', 'reskinner', 'customs');
+    if (!fs.existsSync(kept) || (fs.existsSync(d) && fs.readdirSync(d).length)) return;
+    fs.mkdirSync(path.dirname(d), { recursive: true });
+    fs.rmSync(d, { recursive: true, force: true }); // (empty)
+    fs.renameSync(kept, d);
+  } catch {}
+}
 
 /**
  * A custom outfit value 'e:<variant>#<n>' as { variant, n, dir, glb, blend, meta }, else null.

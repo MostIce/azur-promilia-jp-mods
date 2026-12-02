@@ -626,7 +626,7 @@
       remove.disabled = s.busy;
       remove.addEventListener('click', () => {
         const ok = window.confirm(
-          'Remove all mods?\n\nThe launcher closes, the original game files are put back, the Mods button is removed from the launcher and the mod folder (with its settings and backups) is deleted. A window shows each step. To use the mods again, run windows-install-azuprojp-mods.bat.',
+          'Remove all mods?\n\nThe launcher closes, the original game files are put back, the Mods button is removed from the launcher and the mod folder (with its settings and backups) is deleted. Your custom outfits are kept (moved to the folder azur-promilia-jp-kept next to it) and come back when you install the mods again. A window shows each step. To use the mods again, run windows-install-azuprojp-mods.bat.',
         );
         if (ok) api.revertAll();
       });

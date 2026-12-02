@@ -61,7 +61,8 @@ function open({ modDir, gameDir, light = false }) {
     const rec = state.files[file];
     if (!rec || !rec.backup) return null; // (a pack a build added has no original)
     try {
-      if (files.sha256(fs.readFileSync(file)) !== rec.builtSha) return null;
+      const now = files.sha256(fs.readFileSync(file));
+      if (now !== rec.builtSha && now !== rec.pendingFrom) return null;
     } catch {
       return null;
     }

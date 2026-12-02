@@ -64,6 +64,9 @@ function check({ home, since, state }) {
     ours.set(path.basename(file), rec.role);
     if (rec.replaces) ours.set(`${rec.replaces}.r`, rec.role); // the original an added pack replaces
   }
+  // both eligible sessions (newest first); the newest one with a mod file among its failures wins,
+  // else the newest with any failure (an unrelated error must not hide a mod problem)
+  const found = [];
   for (const file of logFiles(home)) {
     let st;
     try {
@@ -75,9 +78,13 @@ function check({ home, since, state }) {
     const { names, examples } = scan(readEnd(file));
     if (!names.size) continue;
     const failed = [...names].map(([name, count]) => ({ name, count, mods: ours.has(name) || ours.has(`${name}.r`) }));
-    return { file, at: st.mtime.toISOString(), failed, examples };
+    found.push({ file, at: st.mtime.toISOString(), mtimeMs: st.mtimeMs, failed, examples });
   }
-  return null;
+  found.sort((x, y) => y.mtimeMs - x.mtimeMs);
+  const pick = found.find((r) => r.failed.some((f) => f.mods)) || found[0];
+  if (!pick) return null;
+  delete pick.mtimeMs;
+  return pick;
 }
 
 module.exports = { check, scan, logFiles };

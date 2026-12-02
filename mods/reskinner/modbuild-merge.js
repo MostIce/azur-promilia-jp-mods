@@ -20,9 +20,15 @@ function merge(A, stageDirs, outDir) {
     const plan = JSON.parse(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8'));
     const mPath = plan.files.find((f) => f.path === rel);
     if (!mPath) throw new Error(`A custom outfit build has no ${path.basename(rel)}.`);
+    // every input as its build wrote it (a damaged cached build is built again instead)
+    for (const f of plan.files) {
+      if (digest('sha256', fs.readFileSync(path.join(dir, f.path))) !== f.sha256_new) return null;
+    }
+    if (mPath.sha256_original !== digest('sha256', A.m.buf)) return null; // built from other originals
     return { dir, plan, m: manifest.parse(fs.readFileSync(path.join(dir, rel))) };
   };
   const builds = stageDirs.map(read);
+  if (builds.some((b) => !b)) return null;
   const record = (m, table, i) => m.buf.subarray(m[table].offset + i * m[table].record, m[table].offset + (i + 1) * m[table].record);
   const changedIn = (b, table) => {
     const out = [];

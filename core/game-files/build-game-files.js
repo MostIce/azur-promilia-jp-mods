@@ -110,7 +110,7 @@ function cameraPacksDamaged(g, state) {
       if (!fs.existsSync(target.file)) continue;
       const buf = fs.readFileSync(target.file);
       const rec = state.files[target.file];
-      if (!target.isOriginal(buf) && !(rec && rec.builtSha === files.sha256(buf))) return true;
+      if (!target.isOriginal(buf) && !originals.isOurs(rec, files.sha256(buf))) return true;
     }
   } catch {
     return false;
@@ -206,7 +206,7 @@ async function applyStage(stageDir, outputs, ctx) {
         try {
           cur = fs.readFileSync(f.file);
         } catch {}
-        if (cur && !(rec && rec.added && rec.builtSha === files.sha256(cur))) throw new Error(`${f.name} is already in the game's download cache, so the mods cannot add it.`);
+        if (cur && files.sha256(cur) !== f.sha256_new && !(rec && rec.added && originals.isOurs(rec, files.sha256(cur)))) throw new Error(`${f.name} is already in the game's download cache, so the mods cannot add it.`);
         const merged = manifest.parse((await manifestOutput(outputs, f.pkg, ctx))[1]);
         if (!manifest.packs(merged).some((x) => `${x.name}.r` === f.name)) throw stale(f.name);
         outputs.push([{ file: f.file, pkg: f.pkg, name: f.name, role: ADDED, added: true, replaces: typeof f.replaces === 'string' ? f.replaces : null }, data, null, true]);
@@ -456,7 +456,13 @@ async function build(opts) {
   }
 
   progress(0.85, 'Writing the game files');
-  for (const [target, data, original, built] of outputs) {
+  // Journal first: every file this build writes is recorded before any is written, so a build that
+  // stops part-way is recognised as ours (and its originals are never taken from it).
+  for (const [target, data, original, built] of outputs) if (built) originals.recordBuilt(state, target, data, original, { pending: true });
+  originals.saveState(dataDir, state);
+  // packs before manifests: a manifest never names a pack that is not written yet
+  const order = [...outputs].sort((a, b) => (a[0].role === 'manifest') - (b[0].role === 'manifest'));
+  for (const [target, data, original, built] of order) {
     originals.writeGameFile(target, data, log, gameDir);
     if (built) originals.recordBuilt(state, target, data, original);
     else delete state.files[target.file];
