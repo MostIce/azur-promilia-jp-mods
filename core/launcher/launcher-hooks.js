@@ -4,7 +4,7 @@
 // Loaded by resources\app\main.js (entry-point.js) before the launcher's own code. It:
 //   - adds the Mods button and popup to the launcher window (mods-window.js, via page-bridge.js),
 //   - checks for mod updates on start and every hour, and downloads them when the user clicks
-//     Update (signature checked),
+//     Update (each file checked against the repository's file list),
 //   - builds the game files for the enabled mods in a worker thread,
 //   - makes sure those files are current right before the launcher starts the game.
 // Nothing here touches login, accounts or the launcher's own network traffic.
@@ -16,7 +16,7 @@ const electron = require('electron');
 
 const CORE = path.join(__dirname, '..');
 const folder = require(path.join(CORE, 'system', 'mod-folder'));
-const updates = require(path.join(CORE, 'system', 'signed-updates'));
+const updates = require(path.join(CORE, 'system', 'updates'));
 const discover = require(path.join(CORE, 'system', 'find-launcher-and-game'));
 const builder = require(path.join(CORE, 'game-files', 'build-game-files'));
 const { isGameDir } = require(path.join(CORE, 'game-files', 'locate-game-files'));
@@ -33,7 +33,7 @@ let config;
 let mods = [];
 // activity / activityMod: what started the current (or last) work; see applyAll()
 let status = { busy: false, phase: 'idle', text: '', frac: 0, error: null, warnings: [], activity: null, activityMod: null };
-// files of the newest signed release that differ from this install
+// files of the newest release that differ from this install
 let available = { files: [], checked: null, error: null, version: null, held: null };
 let needsRestart = false;
 let lastManifest = null;
@@ -231,7 +231,7 @@ async function manifest() {
 const needsRestartFor = (rel) => rel.startsWith('core/');
 
 /**
- * Compare this install with the newest signed release (nothing is downloaded): the shell every
+ * Compare this install with the newest release (nothing is downloaded): the shell every
  * install has, plus the files downloaded here (mods that were turned on, picked translations).
  * Mods never turned on are not tracked; they download when they are.
  */
@@ -343,11 +343,16 @@ async function fetchModFile(mod, rel, { online, label }) {
   if (missing || online) {
     try {
       const m = lastManifest || (await manifest());
-      setStatus({ phase: 'download', text: `Checking ${name}`, frac: 0 });
-      const changed = await updates.sync(source(), m, repoRel, file, (got, total) =>
-        setStatus({ phase: 'download', text: `Downloading ${name}`, frac: total ? got / total : 0 }),
-      );
-      if (changed) log(`Downloaded ${repoRel}`);
+      if (!m.files[repoRel]) {
+        // a local file (a mod or translation added on this PC): nothing to download or update
+        if (missing) throw new Error(`${repoRel} is missing, and it is not in the repository either.`);
+      } else {
+        setStatus({ phase: 'download', text: `Checking ${name}`, frac: 0 });
+        const changed = await updates.sync(source(), m, repoRel, file, (got, total) =>
+          setStatus({ phase: 'download', text: `Downloading ${name}`, frac: total ? got / total : 0 }),
+        );
+        if (changed) log(`Downloaded ${repoRel}`);
+      }
     } catch (e) {
       if (missing) throw e;
       log(`Could not check for a newer ${repoRel} (${e.message}); using the copy already downloaded.`);
@@ -378,8 +383,10 @@ async function downloadMod(mod, { required }) {
     if (want.length) log(`Downloaded ${mod.id}: ${want.join(', ')}`);
     downloaded.add(mod.id);
   } catch (e) {
-    if (required) throw new Error(`${mod.meta.name || mod.id} could not be downloaded: ${e.message}`);
-    log(`Could not check ${mod.id} against the release (${e.message}); using the files it has.`);
+    // A mod that is only on this PC (dropped into mods\ by hand) has nothing to download: it runs
+    // with the files it has even when the repository cannot be reached.
+    if (required && !fs.existsSync(mod.entry)) throw new Error(`${mod.meta.name || mod.id} could not be downloaded: ${e.message}`);
+    log(`Could not check ${mod.id} against the repository (${e.message}); using the files it has.`);
   }
 }
 

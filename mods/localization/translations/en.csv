@@ -52164,9 +52164,9 @@ Ban - ボス用,Ban ​- ​Boss ​Use
 激励Ⅰ,Encouragement ​I
 激励Ⅱ,Encouragement ​II
 激励Ⅲ,Encouragement ​III
-調律Ⅰ,Attunement ​I
-調律Ⅱ,Attunement ​II
-調律Ⅲ,Attunement ​III
+調律Ⅰ,Tuning ​I
+調律Ⅱ,Tuning ​II
+調律Ⅲ,Tuning ​III
 悪辣Ⅰ,Malicious ​I
 悪辣Ⅱ,Malicious ​II
 悪辣Ⅲ,Malicious ​III
@@ -108527,7 +108527,7 @@ GMサーバーにシステムエラーが発生しました。,A system error ha
 召喚コストの上限を超えています。,The summon cost limit has been exceeded.
 人口に関する情報が見つかりません。,No population information found.
 担当者は業務を行っています。,The person in charge is performing their duties.
-キャラクターの調律が上限に達しています。,Character Attunement has reached its limit.
+キャラクターの調律が上限に達しています。,Character Tuning has reached its limit.
 農園本部のposに誤りがあります。,There is an error in the Farm HQ pos.
 農園設備が見つかりません。GUIDパラメータに誤りがあります。,Farm facility not found. The GUID parameter is incorrect.
 ほしい物リストの設定に誤りがあります。,There is an error in the wishlist settings.
@@ -128895,3 +128895,258 @@ jp人文,Culture
 jp点击开始检测,Click to start check
 jp菜鸡互啄队,Rookie Pecking Team
 jp灯光颜色,Light Color
+依頼-急熾の障壁Ⅴ,Request - Flashfire Barrier V
+依頼-急熾の障壁Ⅳ,Request - Flashfire Barrier IV
+依頼-丘陵の境界Ⅴ,Request - Hillside Boundary V
+依頼-丘陵の境界Ⅳ,Request - Hillside Boundary IV
+依頼-蒼雷の防護Ⅴ,Request - Azure Thunder Guard V
+依頼-蒼雷の防護Ⅳ,Request - Azure Thunder Guard IV
+依頼-大気の抱擁Ⅴ,Request - Skyward Embrace V
+依頼-大気の抱擁Ⅳ,Request - Skyward Embrace IV
+依頼-陽月の防衛Ⅴ,Request - Sunmoon Defense V
+依頼-陽月の防衛Ⅳ,Request - Sunmoon Defense IV
+依頼-烈炎の加護Ⅴ,Request - Blazing Blessing V
+依頼-烈炎の加護Ⅳ,Request - Blazing Blessing IV
+依頼-急流の守護Ⅴ,Request - Rapids Guardian V
+依頼-急流の守護Ⅳ,Request - Rapids Guardian IV
+依頼-厳寒の防壁Ⅴ,Request - Bittercold Bulwark V
+依頼-厳寒の防壁Ⅳ,Request - Bittercold Bulwark IV
+蒼雷の防護,Azure Thunder Guard
+烈炎の加護,Blazing Blessing
+急流の守護,Rapids Guardian
+丘陵の境界,Hillside Boundary
+依頼-急流の守護Ⅲ,Request - Rapids Guardian III
+依頼-急流の守護Ⅱ,Request - Rapids Guardian II
+依頼-烈炎の加護Ⅲ,Request - Blazing Blessing III
+依頼-烈炎の加護Ⅱ,Request - Blazing Blessing II
+依頼-蒼雷の防護Ⅲ,Request - Azure Thunder Guard III
+依頼-蒼雷の防護Ⅱ,Request - Azure Thunder Guard II
+依頼-丘陵の境界Ⅲ,Request - Hillside Boundary III
+依頼-丘陵の境界Ⅱ,Request - Hillside Boundary II
+依頼-蒼雷の防護Ⅰ,Request - Azure Thunder Guard I
+依頼-烈炎の加護Ⅰ,Request - Blazing Blessing I
+エンディング「銃剣連携」達成後に解放,"Unlocks after reaching the ""Gun and Sword in Sync"" ending"
+大気の抱擁,Skyward Embrace
+厳寒の防壁,Bittercold Bulwark
+陽月の防衛,Sunmoon Defense
+急熾の障壁,Flashfire Barrier
+行くよ。,Here we go.
+よき友の<color={highlight}>好感度レベルが1以上</color>の時、確率でそのキャラクターの<color={highlight}>好感度サポート</color>が発生するよ！,A close friend at <color={highlight}>Affinity Level 1 or higher</color> has a chance to provide <color={highlight}>Affinity Support</color>!
+好感度サポートは、その回の<color={highlight}>修行効果</color>を<color={highlight}>大幅にアップ</color>させるの。,Affinity Support gives that session a <color={highlight}>large boost</color> to its <color={highlight}>training results</color>.
+『カラフルパレード団』では<color={highlight}>絵具</color>、<color={highlight}>お守り</color>、<color={highlight}>素晴らしい物語</color>を販売してるの。,"The ""Colorful Parade Troupe"" sells <color={highlight}>paints</color>, <color={highlight}>charms</color>, and <color={highlight}>wonderful stories</color>."
+一緒に参りましょう。,Let us go together.
+ラッキー。,Lucky.
+神秘の絵具・心眼,Mystic Paint: Mind's Eye
+神秘の絵具・制敵,Mystic Paint: Subdue Foes
+神秘の絵具・居合,Mystic Paint: Quick Draw
+神秘の絵具・返し刀,Mystic Paint: Counterstrike
+<color={highlight}>大道芸</color>を押してみて！,Try pressing <color={highlight}>Street Performance</color>!
+<color={highlight}>狩猟パス</color>を押して確認！,Tap <color={highlight}>Hunting Pass</color> to check it!
+ここを押すと<color={highlight}>購入</color>できるにゃ！,"Tap here to <color={highlight}>buy</color>, meow!"
+危機討伐・難易度Ⅱのクリア,Clear Crisis Hunt: Difficulty II
+危機討伐・難易度Ⅲのクリア,Clear Crisis Hunt: Difficulty III
+"（麦畑にぽつんと立ってて、なんだか顔はしょんぼりしてるね。
+……ってあのオータミット、ほかのキボたちが遊んでいる方を見てるね。
+もしかして、キボの友達が欲しいのかも）","(Standing alone in the wheat field, his face looks dejected...
+Wait, that Autamit is watching the other Kibo playing.
+Maybe he wants Kibo friends.)"
+ペイペイ、お手伝いします！,Peipei can help!
+へーきですか？,Are you okay?
+最期の言葉をどうぞ。,Any last words?
+ふぅ、すこし楽になったよ。,"Phew, that's a bit better."
+時が来た！,The time has come!
+決断のときだ！,Time to decide!
+邪魔をするな！,Don't get in my way!
+こっちの番だ！,My turn!
+はじめようか。,Shall we begin?
+出番だ。,I'm up.
+そこをどいてくれ。,Step aside.
+まだいけそう？,Can you keep going?
+続けっ！,Keep going!
+いい判断だ！,Good call!
+こっちも集中しなくちゃ。,I need to focus too.
+急ごう。,Let's hurry.
+わっ……！,Whoa...!
+役に立ちそうなものはあるかな？,Is there anything useful around here?
+いったいなにが足りないんだ……,What on earth are we missing...?
+僕がいく。,I'll go.
+うん、僕たちの勝ちだ！,"Yeah, we won!"
+すこし休んだほうがいいよ。,We should rest for a bit.
+"あ、これ……！ねぇ、知ってる？これには魔法がかかってるんだよ！
+むっ。その顔は、信じてないね？じゃあ、『ペペアメどーこだ』を3回しよう。
+魔法の力であなたがずっと勝ち続けるよ！","Oh, this...! Did you know? It's enchanted!
+Hmm. You don't believe me, do you? Let's play three rounds of ""Find the Pepe Candy.""
+The magic will make you win every time!"
+"あっ……これは……！
+私のために用意してくださったのですか？身にあまる光栄です……
+ikhantare laedor Elenu.","Oh... This is...!
+You prepared this for me? You honor me beyond measure...
+ikhantare laedor Elenu."
+この空が……翼の成長を見届けてくれる。,This sky... will watch over my wings as they grow.
+"ここここれを……！わ、わたしに！？
+あ、あああ……ありがとう！","Th-th-this is...! F-for me?!
+Oh, oh... thank you!"
+"わたくしのような者に、このような貴重な贈りものを受け取る資格があるのでしょうか……
+い、いえ！星臨大人の御心を疑っているわけではありません。
+ただ、わたくしは、その……えと……うぅ、この恩、死んでもお返しいたします！","Is someone like me truly worthy of such a precious gift...?
+N-no! I didn't mean to doubt your kindness, Starborn.
+I simply... Um... Ah, I'll repay you even if it takes my life!"
+"えへへ、ぜんぶカバンに入れて……
+持って帰って、保管しておきますね。
+星臨者さんが見たくなったときに、お出しできるように！","Hehe, it all goes in the bag...
+I'll bring it home and keep it safe.
+If you ever want to see it, Starborn, Peipei can bring it out again!"
+銃剣連携,Gun and Sword in Sync
+冒険者ギルドが新しい狩猟クエストを発行したよ！<actionkey>UI/Submit</actionkey> で確認しに行こう！,The Adventurers' Guild has posted a new hunting quest! Press <actionkey>UI/Submit</actionkey> to take a look!
+<actionkey>UI/Submit</actionkey> で<color={highlight}>狩猟パス</color>を確認！,Press <actionkey>UI/Submit</actionkey> to check the <color={highlight}>Hunting Pass</color>!
+<actionkey>UI/Submit</actionkey> で<color={highlight}>購入</color>できるにゃ！,"Press <actionkey>UI/Submit</actionkey> to <color={highlight}>buy</color>, meow!"
+危機討伐・難易度Ⅳのクリア,Clear Crisis Hunt: Difficulty IV
+キャバード、勝負だ！,"Cabbird, I challenge you!"
+"《星臨者さまに贈るアビィの食事ガイド》
+著者：シンフォーリア、メーツァ
+1、アビィはとても食欲旺盛です。体格だけで判断して食べものを準備してはいけません。
+2、アビィは星臨者さまのことが大好きで、とてもいい子です。たとえ準備した食べものがすくなくて単調なものであっても、満足してくれます。ですが、なるべくそのようなことはしないでほしいです。
+3、狩猟のときは、なるべくアビィを連れて行かないことです。ドラゴンの威圧感で獲物が逃げやすいので。
+4、アビィは食べられるものの幅が広く、なんでも食べられるし、なんでも食べてみたがります。ですが、フラムールやスタンシアといったものは食べさせないでください。
+5、アビィの消化能力はとても高いです。たとえ変なものを食べてしまっても、過度に心配する必要はありません。
+6、アビィはキボと友達になりたがっています。ですから、キボを食べてしまう心配はありません。
+7、凶獣を食べさせてはいけません。
+8、宝石、晶石、ダイヤモンドなど、キラキラした石を多めに準備しておきましょう。これらがアビィの一番好きな食べものです。
+……","A Guide to Feeding Abby, for the Starborn
+By Symphoria and Metsa
+1. Abby has a big appetite. Never judge how much food to prepare by size alone.
+2. Abby adores you, Starborn, and is very well behaved. Abby will be happy even if you only have a little food and it's all the same. But please try not to make a habit of that.
+3. Try to leave Abby behind when you go hunting. A dragon's presence tends to frighten prey away.
+4. Abby can eat all sorts of things and wants to try everything. Please don't feed Abby anything like Flamur or Stancia.
+5. Abby has an excellent stomach. If Abby does eat something strange, there's no need to worry too much.
+6. Abby wants to be friends with Kibo, so there's no need to worry about Abby eating them.
+7. Do not feed Abby fiendbeasts.
+8. Keep plenty of shiny stones around, such as gems, crystals, and diamonds. These are Abby's favorites.
+..."
++{0}%,+{0}%
+うん、ありがとう,"Yeah, thanks."
+"こんなふうに手紙をもらえるなんて思わなかったよ。
+メイプルは本当にあったかいんだね。それじゃあ、遠慮なく必要なときは声をかけるね！","I never expected to get a letter like this.
+You're really kind, Maple. In that case, I won't hold back. I'll call on you when I need help!"
+気づいてたの？,You noticed me?
+"えっ？メイプルに気づかれてたなんて。
+もしかしてメイプルは、協会で見かけたひとをみんな覚えてるの？","Huh? I didn't know you'd noticed me, Maple.
+Do you remember everyone you see at the Association?"
+"お疲れさま、メイプル。
+冒険者ギルドとキボファイト協会には、これからよく顔を出すと思うから、よろしくね！","Thanks for all your hard work, Maple.
+I'll be stopping by the Adventurer Guild and the Kibo Duel Association a lot, so I'll see you around!"
+"あんたと出会ってから、どうも気になっちゃって。いろいろ考えたんだけど、まずは手紙を書いてみることにしたの！
+あのね、あのときあんたのことが気になったのは、特別な縁を感じたからなんだ！
+だから、うちとあんたのふたりの物語は、まだまだ続きがあると信じてる。あんたも楽しみにしててね！
+
+そうそう、うちは縁にまつわる問題を解決するのが得意だから、あんたもなにか困ったことがあったら、いつでも声をかけてほしいな！","Ever since we met, I haven't been able to get you out of my head. I thought it over and decided the first thing I'd do was write you a letter!
+Truth is, you caught my eye that day because I felt a special bond between us!
+So I'm sure our story has plenty more chapters left. I hope you're looking forward to them too!
+
+By the way, I'm good at sorting out trouble with matters of fate. If you ever need help, just ask!"
+"あ！きみ、見覚えがあるにゃ。
+冒険者ギルドでもキボファイト協会でも見かけた、とっても積極的な新人さんにゃ！
+きたばかりで、きっとわからないことも多いよね。
+遠慮しないで、なんでも聞いてほしいにゃ！
+メイプルは冒険者ギルドの受付係で、キボファイト協会のガイド！
+新人さんを正しい道へ導くのが一番大事な仕事なんだにゃ！","Oh! You look familiar, meow.
+You're that super eager newcomer Maple's seen at the Adventurer Guild and the Kibo Duel Association, meow!
+You just got here, so there must be lots you don't know yet.
+Don't be shy. Ask Maple anything, meow!
+Maple's the receptionist at the Adventurer Guild and a guide at the Kibo Duel Association!
+Getting newcomers on the right track is the most important part of the job, meow!"
+限界を超える！この剣で、すべての束縛を断ち切る！,"Beyond ​my ​limits! ​With ​this ​sword, ​I ​will ​cut ​through ​every ​chain!"
+優れたハンターは、獲物を決して見失わない。,A ​good ​hunter ​never ​loses ​sight ​of ​their ​prey.
+だれかを救えるのなら……この手がまだ届くなら！,If ​I ​can ​save ​someone... ​if ​I ​can ​still ​reach ​them!
+"放たれた矢は言葉にならない想いを乗せて
+清らかな風とともに飛んでゆく。
+そして、胸に秘めたる少女の願いは、ひそかに叶えられた。","The loosed arrow carries a feeling words could never express,
+flying onward with the clear wind.
+And the wish hidden in the girl's heart quietly comes true."
+"アマルテイアか……このまえ、火を消しに現れたときはけっこう格好よかったのだ。
+にしても、雨を降らせるだけじゃなく、作物を成長させる力まであるとは……","Amalteia, huh... That was pretty cool, showing up to put out the fire.
+And now it turns out Amalteia can make crops grow as well as bring rain..."
+この錆止め油2本をあげるの！,I'll give you these 2 bottles of rust-proofing oil!
+あっ、いました！ほら、そこに！,"Oh, there it is! Look, right there!"
+"はあ……いつ話しかけられてもいいように、準備しておかないと。
+……って、わあっ！えっと、こ、こんにちは、ようこそ……うぅ、やっぱりこんなんじゃ……","Sigh... I need to be ready in case someone talks to me.
+...Wha—! Um, h-hello, welcome... Ugh, this just won't do..."
+"お姉ちゃん、わたしはここで、御霊さまと交感する儀式の準備をするから。
+星臨者さまと一緒に、この辺りを調べてきて。","Sis, I'm going to prepare the rite to commune with the Elder Spirit here.
+Could you look around nearby with the Starborn?"
+"そうだ。
+村長さんが頼んでいたものを受け取りに来たんだ。|そうそう。
+村長さんが頼んでいたものを受け取りに来たの。","That's right.
+I came to pick up what the Village Chief asked for.|That's right.
+I came to pick up what the Village Chief asked for."
+"まるで「不安だな、ルミィなんかちょっとした風ですぐ飛ばされそう」
+とでも言いたげだ！","You all look like you're thinking, ""Oh dear, one little gust and Lumi will blow away!""
+I can tell!"
+"元凶は鷹の連峰の<color=#fed196>凶獣</color>でしょう。
+翼人たちの獲物がシャルル村の縄張りに逃げたから、
+生きるために約束した境を越えるしかなかったのです。","The <color=#fed196>fiendbeasts</color> in the Hawk Range are likely to blame.
+When the Wingfolk's prey fled into Charlulu Village's territory,
+the only way to survive was to cross the agreed boundary."
+"そーだぜ……おかしなキボに続いて、今度は凶獣！
+オレがどんだけ大変な思いをしているか
+……って、こんなのおまえに言ったってわかんねぇだろうけどな！","Yeah... First those weird Kibo, and now fiendbeasts!
+You have no idea how rough I've had it...
+Not that you'd understand if I told you!"
+"私は、恐怖や涙は弱さの証だと教わってきた。
+恐れを乗り越えねば、空を翔けることはできないと。","I was taught that fear and tears are signs of weakness.
+That unless I overcame my fear, I could never take to the skies."
+"あの巨大なカルマーナの水晶で封印された災獣だって？
+もしかして、『<ruby=カースクラス>厄位</ruby>』より上じゃないのか！？","A calamity beast sealed by that enormous Kalamana crystal?
+You mean it might rank above Curse Class?!"
+あはは、フリスの大切なお客さまに支払わせるわけにはいかないよ！,Ha! I can't let honored guests of Fleece pay for their own cake!
+"ふぅ、ヘルウェンったら……
+どうして、誰彼構わず屋敷に招き入れるのかしら。","Really, Helwen...
+Must she invite just anyone to her estate?"
+"いつからそんな称号が？
+聞いたことないんだけど。","Since when is that a title?
+I've never heard of it."
+"新しい靴が入ってるんだが、何日経っても取りに来ないし、きっと忘れちまったんだろう。
+俺はちょいと立て込んでてな。悪いが、届けてきてくれないか？","There's a new pair of shoes in, but nobody's come to pick them up in days. They must've forgotten.
+I'm a bit swamped right now. Sorry, but could you deliver them for me?"
+"うん……この子にもすこし休養が必要だし、
+だれかがお世話をした方がいいだろうね。でも……","Yeah... This little one needs some rest too,
+and someone should look after it. But..."
+"……報告を見たかぎり、最近の異変はどれもメルトレイクの近くで起きてるね。
+そして、アマルテイアが隠れ住んでいるとされるのもメルトレイク……","The recent reports all came from near Melt Lake...
+And that's where Amalteia is said to live in hiding..."
+『恩寵の甘露』なんだからね！,"It's the ""Nectar of Grace,"" you know!"
+これは……！？,What is this...?!
+"たしか……領主邸の門の外にモーキュンがいたはずです……
+{playerName}さま、そのモーキュンに道案内を頼んでみてはどうでしょう？","If I recall, there's a Mokoon outside the gates of the lord's estate...
+Why not ask that Mokoon for directions, {playerName}-sama?"
+ただいま、ソフィアさん。探してた人形はこれかな？,"We're back, Sophia-san. Is this the doll you were looking for?"
+それじゃあ、この子が逃げたのは……お腹が空いてたからなの？,So Aple Pie ran away... because it was hungry?
+宝玉が光ってるね……,That jewel is glowing...
+……いつもきみが口にしてる『武器アート』がすこし理解できた……ような気がするよ。,"...I think I get what you mean by ""weapon art"" now. A little, anyway..."
+カスカード湖のほとりへ,Head to the shore of Cascade Lake
+エネルギーコアを見つける,Find the Energy Core
+エレキカッターにエネルギーコアを渡す,Give Electrocutter the Energy Core
+エネルギーコアをプレゼントする,Give the Energy Core as a gift
+エネルギーコアをエレキカッターに渡す,Give the Energy Core to Electrocutter
+マンドラゴンを渡す,Hand over the Mandragon
+装備ダンジョン――大気の抱擁 難易度1,Skyward Embrace Lv. 1
+装備ダンジョン――大気の抱擁 難易度2,Skyward Embrace Lv. 2
+装備ダンジョン――大気の抱擁 難易度3,Skyward Embrace Lv. 3
+装備ダンジョン――大気の抱擁 難易度4,Skyward Embrace Lv. 4
+装備ダンジョン――大気の抱擁 難易度5,Skyward Embrace Lv. 5
+装備ダンジョン――烈炎の加護 難易度1,Blazing Blessing Lv. 1
+装備ダンジョン――烈炎の加護 難易度2,Blazing Blessing Lv. 2
+装備ダンジョン――烈炎の加護 難易度3,Blazing Blessing Lv. 3
+装備ダンジョン――烈炎の加護 難易度4,Blazing Blessing Lv. 4
+装備ダンジョン――烈炎の加護 難易度5,Blazing Blessing Lv. 5
+装備ダンジョン――急流の守護 難易度1,Rapids Guardian Lv. 1
+装備ダンジョン――急流の守護 難易度2,Rapids Guardian Lv. 2
+装備ダンジョン――急流の守護 難易度3,Rapids Guardian Lv. 3
+装備ダンジョン――急流の守護 難易度4,Rapids Guardian Lv. 4
+装備ダンジョン――急流の守護 難易度5,Rapids Guardian Lv. 5
+装備ダンジョン――厳寒の防壁 難易度1,Bittercold Bulwark Lv. 1
+装備ダンジョン――厳寒の防壁 難易度2,Bittercold Bulwark Lv. 2
+装備ダンジョン――厳寒の防壁 難易度3,Bittercold Bulwark Lv. 3
+装備ダンジョン――厳寒の防壁 難易度4,Bittercold Bulwark Lv. 4
+装備ダンジョン――厳寒の防壁 難易度5,Bittercold Bulwark Lv. 5
+じゃあ、新しく醸造された麦酒でもどうだ？,"How about some freshly brewed ale, then?"
