@@ -34,7 +34,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits
 **Special thanks to [aruraune](https://github.com/aruraune)** for the English translation and the
-research into the game's file formats. Code ported from
+research into the game's file formats. The Reskinner's character catalog, model export and
+outfit swap are ported from [LUK.GG Studio](https://github.com/MostIce/lukgg-studio) by MostIce.
+Code ported from
 [ph1-st/ap-mod-launcher](https://github.com/ph1-st/ap-mod-launcher) and
 [torikushiii/AzurPromiliaEnglish](https://github.com/torikushiii/AzurPromiliaEnglish) (MIT); see
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

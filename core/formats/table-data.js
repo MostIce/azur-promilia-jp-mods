@@ -15,8 +15,8 @@
 // length (0x36 + u32BE), then UTF-8 text: comments, types (int, float, bool, string, long) and
 // names. The data is u32 row width, u32 key-list bytes, the keys, then the rows: 4 bytes per
 // column (8 for long); a string column holds a string ID. A text column of table <t> holds a key
-// into the language table jp:<t> (see texts()). This module only reads; the patch never changes
-// this file.
+// into the language table jp:<t> (see texts()). This module only reads; the Reskinner copies
+// fixed-width cells of the unit table (it uses table()'s base, width and offsets).
 const { BODY_START } = require('./mmap-cipher');
 
 function readName(buf, p) {
@@ -114,7 +114,7 @@ function table(buf, offset) {
   const offs = [];
   let width = 0;
   for (const x of types) (offs.push(width), (width += SIZE[x]));
-  if (rows <= 0) return { names, types, comments, rows: [] };
+  if (rows <= 0) return { names, types, comments, rows: [], base: at, width, offsets: offs };
   if (buf.readUInt32LE(at) !== width) throw new Error('Unexpected table row width.');
   const base = at + 8 + buf.readUInt32LE(at + 4);
   const out = new Array(rows);
@@ -127,7 +127,8 @@ function table(buf, offset) {
     }
     out[r] = row;
   }
-  return { names, types, comments, rows: out };
+  // base, width, offsets: where row r column c is (base + width * r + offsets[c]), for a patch
+  return { names, types, comments, rows: out, base, width, offsets: offs };
 }
 
 /** The text keys of every table with Japanese text: { table: Map(key -> string ID) }. */

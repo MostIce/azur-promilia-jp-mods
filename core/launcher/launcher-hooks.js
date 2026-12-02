@@ -660,12 +660,45 @@ function registerIpc() {
     if (url) electron.shell.openExternal(url);
   });
   handle('lukmods:revert-all', () => revertAll());
+  // A mod's own setting UI (mod.json "page") asks its mod for data: calls.<name>(ctx, ...args).
+  handle('lukmods:mod-call', async (modId, name, ...args) => {
+    const mod = mods.find((m) => m.id === modId);
+    const calls = mod && mod.module.calls;
+    if (!calls || typeof name !== 'string' || !Object.prototype.hasOwnProperty.call(calls, name) || typeof calls[name] !== 'function') {
+      throw new Error(`The mod ${modId} has no call ${name}.`);
+    }
+    const ctx = { settings: settingsOf(mod), dir: mod.dir, modDir, dataDir, gameDir: gameDir(), electron, log: (m) => folder.logLine(modDir, mod.id, m) };
+    try {
+      return await calls[name](ctx, ...args);
+    } catch (e) {
+      ctx.log(`${name} failed: ${e.stack || e.message}`);
+      throw e;
+    }
+  });
+}
+
+/** Mods' page scripts (mod.json "page"): they register setting types the popup then draws. */
+function pageScripts() {
+  const out = [];
+  for (const mod of mods) {
+    const name = mod.meta.page;
+    if (typeof name !== 'string' || !/^[\w.-]+\.js$/.test(name)) continue;
+    try {
+      out.push({ id: mod.id, code: fs.readFileSync(path.join(mod.dir, name), 'utf8') });
+    } catch (e) {
+      log(`The page script of ${mod.id} could not be read: ${e.message}`);
+    }
+  }
+  return out;
 }
 
 function injectWindow(win) {
   const code = fs.readFileSync(path.join(__dirname, 'mods-window.js'), 'utf8');
   win.webContents.on('dom-ready', () => {
     if (!/renderer[\\/]main[\\/]index\.html/.test(win.webContents.getURL())) return;
+    for (const page of pageScripts()) {
+      win.webContents.executeJavaScript(page.code).catch((e) => log(`The page script of ${page.id} failed: ${e.message}`));
+    }
     win.webContents.executeJavaScript(code).catch((e) => log(`The Mods button could not be added: ${e.message}`));
   });
 }

@@ -129,4 +129,37 @@ function withBundle(m, bundleId, { size, crc, offset }, packSize, packCrc) {
   return out;
 }
 
-module.exports = { manifestFile, load, parse, pack, packs, bundle, bundleOfAsset, withBundle };
+/**
+ * Another tool's changes to a manifest, put onto ours: every asset, bundle and pack record that
+ * `theirs` changed from `base` (the original manifest that tool started from) is copied into a copy
+ * of `ours` (the same original with our own changes so far). Anything else that differs means the
+ * tool did more than move bundles and remap assets, and is refused. Returns { buf, records }.
+ */
+function withChangesOf(ours, base, theirs) {
+  const o = parse(ours);
+  const b = parse(base);
+  const t = parse(theirs);
+  const tables = ['assets', 'bundles', 'packs'];
+  const same = (x, y) => tables.every((k) => x[k].offset === y[k].offset && x[k].count === y[k].count);
+  if (ours.length !== base.length || theirs.length !== base.length || !same(o, b) || !same(t, b)) {
+    throw new Error('The replacement manifest does not have the layout of the game\'s manifest.');
+  }
+  const out = Buffer.from(ours);
+  const rest = Buffer.from(theirs);
+  let records = 0;
+  for (const k of tables) {
+    const { offset, count, record } = b[k];
+    for (let i = 0; i < count; i++) {
+      const at = offset + i * record;
+      if (theirs.compare(base, at, at + record, at, at + record) !== 0) {
+        theirs.copy(out, at, at, at + record);
+        records++;
+      }
+      base.copy(rest, at, at, at + record);
+    }
+  }
+  if (!rest.equals(base)) throw new Error('The replacement manifest changes more than bundle and asset records.');
+  return { buf: out, records };
+}
+
+module.exports = { manifestFile, load, parse, pack, packs, bundle, bundleOfAsset, withBundle, withChangesOf };

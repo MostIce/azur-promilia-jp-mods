@@ -20,6 +20,8 @@
 //     when unset), staged like everything else. Its `simple` list adds a Simple / Advanced
 //     switch to the section heading: one checkbox per group, each covering every row of the
 //     group's cols — the same value as the table;
+//   - a mod's own setting type, drawn by the page script it lists in mod.json "page" (e.g. the
+//     Reskinner's character / outfit lists); see customField();
 //   - a line above the game version with each mod's short status (e.g. "Text: English").
 // All actions go through window.lukMods (page-bridge.js).
 (() => {
@@ -346,18 +348,40 @@
     } catch {}
   };
 
+  // Values are compared as JSON: a custom setting's value may be a list or an object.
+  const sameValue = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
   function stage(mod, setting, value) {
     const k = pendingKey(mod, setting);
-    if (value === setting.value) pending.delete(k);
+    if (sameValue(value, setting.value)) pending.delete(k);
     else pending.set(k, value);
     renderPopup(true);
   }
+
+  /**
+   * A setting type a mod's page script registered (mod.json "page"):
+   *   window.lukModsFields[type] = ({ mod, setting, value, busy, labelled, stage, call }) => element
+   * `stage(value)` stages a new value (built with Apply changes like any other), `call(name, ...args)`
+   * runs the mod's calls.<name> in the launcher.
+   */
+  const customField = (type) => {
+    const f = window.lukModsFields && window.lukModsFields[type];
+    return typeof f === 'function' ? f : null;
+  };
 
   /** The control(s) of one setting. `labelled`: show its label (off when it is alone in its section,
    *  unless the setting has "labelled": true). */
   function fieldOf(mod, setting, labelled, busy) {
     const shown = shownValue(mod, setting);
     const label = setting.label || mod.name;
+    const custom = customField(setting.type);
+    if (custom) {
+      try {
+        return custom({ mod, setting, value: shown, busy, labelled, stage: (v) => stage(mod, setting, v), call: (name, ...a) => api.modCall(mod.id, name, ...a) });
+      } catch (e) {
+        return el('div', 'lukmods-error-text', `${mod.name}: ${e.message}`);
+      }
+    }
     if (setting.type === 'toggle') {
       const row = el('label', 'lukmods-field');
       const input = el('input');
@@ -614,7 +638,7 @@
   function modSections(s) {
     const groups = new Map();
     for (const mod of s.mods) {
-      if (!mod.settings.some((x) => ['toggle', 'choice', 'range', 'matrix'].includes(x.type))) continue;
+      if (!mod.settings.some((x) => ['toggle', 'choice', 'range', 'matrix'].includes(x.type) || customField(x.type))) continue;
       if (!groups.has(mod.section)) groups.set(mod.section, { order: mod.order, mods: [] });
       const g = groups.get(mod.section);
       g.order = Math.min(g.order, mod.order);
@@ -687,7 +711,7 @@
     if (!popup || popup.hidden || !status || dragging) return;
     const s = status;
     // a staged value the settings now hold is no longer a change
-    for (const mod of s.mods) for (const setting of mod.settings) if (pending.get(pendingKey(mod, setting)) === setting.value) pending.delete(pendingKey(mod, setting));
+    for (const mod of s.mods) for (const setting of mod.settings) if (pending.has(pendingKey(mod, setting)) && sameValue(pending.get(pendingKey(mod, setting)), setting.value)) pending.delete(pendingKey(mod, setting));
 
     popup.querySelector('.lukmods-version').textContent = s.version ? `— v${s.version}` : '';
     for (const a of popup.querySelectorAll('.lukmods-site-link')) {

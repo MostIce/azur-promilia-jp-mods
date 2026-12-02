@@ -14,6 +14,15 @@ Parts of `core/formats` are ported from these MIT-licensed projects:
 File formats, keys and the string pool / table layouts were documented in aruraune's research
 notes. No code from those notes is included.
 
+`mods/reskinner/` is ported from [MostIce/lukgg-studio](https://github.com/MostIce/lukgg-studio)
+(MIT, copyright LUK.GG), whose editing tools are a fork of ph1-st/ap-mod-launcher (MIT, below):
+`catalog.js` from `studio_roster.py` and `studio_outfits.py`, `build.js` from
+`studio_appearance_runtime.py`, `models.js` from `export_gltf.py` and `preview_materials.py`.
+`core/formats/serialized-file.js` follows UnityPy's (MIT) `SerializedFile.py`, `TypeTreeNode.py`
+and `CommonString.py` layouts; `mods/reskinner/textures.js` decodes BC7 as the format
+specification describes, with partition tables read back from a reference decoder. No Python
+runtime, UnityPy or Studio code is bundled.
+
 The SerializedFile v22 and blob type-tree layouts used by `camera-config.js` were checked
 against [UnityPy](https://github.com/K0lb3/UnityPy) (`SerializedFile.py`, `TypeTreeNode.py`, MIT).
 The small common-string offset map describes Unity's file format. The reader/writer here is

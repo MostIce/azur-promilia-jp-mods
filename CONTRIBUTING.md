@@ -79,6 +79,13 @@ Changes are staged and built together when the player clicks Apply changes. The 
 | `active({ settings, dir })` | optional: whether the mod is on; without it, while its `enabled` setting is |
 | `brief(...)`, `badge(...)` | optional: a few words for its collapsed section ("No-fade"; empty when off) and for the line above the game version |
 | `window({ electron, modDir, dataDir, dir, settings, log })` | only with `"window": true` in mod.json: runs in a window process of its own (`core/launcher/mod-window.js`) while the mod is on; returns `{ reload() }`, called when settings change |
+| `calls: { <name>(ctx, ...args) }` | optional: what the mod's page script may ask for (`ctx`: `{ settings, dir, modDir, dataDir, gameDir, electron, log }`); runs in the launcher |
+
+A setting type of the mod's own: mod.json `"page": "<file>.js"` (also listed in `"always"`) is
+injected into the launcher page before the popup and registers it,
+`window.lukModsFields[<type>] = ({ mod, setting, value, busy, labelled, stage, call }) => element`.
+`stage(value)` stages a new value (any JSON) for Apply changes; `call(name, ...args)` runs the mod's
+`calls.<name>`. `mods/reskinner/` does this for its character and outfit lists.
 
 A mod with `"edits": []` changes no game files, so its settings never start a build (e.g.
 `mods/wiki/`, a search window that reads the game's tables).
@@ -95,6 +102,11 @@ Game files and their editors (add a new one in `core/game-files/build-game-files
 - `string-pool`: all game text. `count`, `bytes(id)`, `text(id)`, `set(id, text)`.
 - `static-text-config`: the fixed menu labels. `entries`, `get(key)`, `set(key, text)`.
 - `camera-config`: the game's camera prefabs, keyed by asset file name (confirmed in-game: `pre_worldVirtualCamera.prefab` for normal gameplay, `pre_photoCamera.prefab` for photo mode; more join after they are identified in-game). Each `cameras.<name>` has `get(path)` / `set(path, value)`, where path is a fade field (`void_start_angle`, `void_distance` …) or the pitch clamp (`m_VerticalAxis.m_MinValue` / `m_VerticalAxis.m_MaxValue`).
+- `asset-packs`: whole packs another program staged. `add(<folder>)` takes a folder with
+  `plan.json` (`files: [{ path, sha256_original, sha256_new }]`, paths relative to the game folder)
+  and those files, as the Reskinner stages them. Each pack replaces its original; the staged
+  manifests' bundle and asset records are merged into the core's. Every file must have been
+  built from the originals the core keeps, or the build stops without changing anything.
 - `game.tables()` gives the decoded table file (read only); `core/formats/table-data.js`
   `table()` reads any table in it, `texts()` its Japanese text keys.
 

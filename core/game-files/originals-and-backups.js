@@ -47,15 +47,15 @@ function packTarget(t) {
   return { ...t, backupName: t.name + '.r', downloadable: true, isOriginal: (buf) => files.isOriginal(buf, t) };
 }
 
-/** The default_package manifest; its .hash file holds the MD5 of the manifest. */
-function manifestTarget(gameDir) {
-  const file = manifest.manifestFile(files.resDir(gameDir), 'default_package');
-  if (!file) throw new Error('The game has not downloaded its data yet (no default_package manifest). Start the game once and let it finish downloading, then close it and try again.');
+/** A package's manifest (default_package unless named); its .hash file holds the MD5 of the manifest. */
+function manifestTarget(gameDir, pkg = 'default_package') {
+  const file = manifest.manifestFile(files.resDir(gameDir), pkg);
+  if (!file) throw new Error(`The game has not downloaded its data yet (no ${pkg} manifest). Start the game once and let it finish downloading, then close it and try again.`);
   const hashFile = file.replace(/\.bytes$/, '.hash');
   return {
     file,
     hashFile,
-    pkg: 'default_package',
+    pkg,
     role: 'manifest',
     name: path.basename(file),
     backupName: path.basename(file),
@@ -121,10 +121,19 @@ async function originalOf(target, dataDir, state, log) {
 }
 
 /**
- * A file the mods only read (never change): its bytes when it is the original, else the original
- * downloaded from the game's server (only read here, never written to the game folder).
+ * A file the core itself never edits: its bytes when it is the original, its saved backup when a
+ * mod's staged files replaced it (the Reskinner's runtime table), else the original downloaded
+ * from the game's server (only read here, never written to the game folder).
  */
-async function readOnlyOriginal(target, buf, log) {
+async function readOnlyOriginal(target, buf, log, { dataDir, state } = {}) {
+  // first: a replaced file also matches the manifest the same build rewrote
+  const rec = state && state.files[target.file];
+  if (rec && rec.builtSha === files.sha256(buf)) {
+    try {
+      const saved = fs.readFileSync(path.join(dataDir, rec.backup));
+      if (files.sha256(saved) === rec.originalSha) return saved;
+    } catch {}
+  }
   if (files.isOriginal(buf, target)) return buf;
   const downloaded = await require('./game-server').downloadOriginal(target, log);
   if (downloaded) return downloaded;
@@ -189,6 +198,25 @@ function restoreAll({ dataDir, log = () => {} }) {
   state.stats = null;
   saveState(dataDir, state);
   return restored;
+}
+
+/**
+ * A file an earlier build wrote that this build no longer changes (a mod's staged files were
+ * switched off): [target, original] to write back, or null when it is gone or no longer ours
+ * (a game update replaced it; its record is then dropped).
+ */
+function earlierBuilt(dataDir, file, rec) {
+  let cur;
+  try {
+    cur = fs.readFileSync(file);
+  } catch {
+    return null;
+  }
+  if (files.sha256(cur) !== rec.builtSha) return null;
+  const saved = fs.readFileSync(path.join(dataDir, rec.backup));
+  if (files.sha256(saved) !== rec.originalSha) throw new Error(`The saved original of ${path.basename(file)} is damaged. To get it back, ${REPAIR_HINT}.`);
+  const target = { file, hashFile: rec.hashFile || null, role: rec.role, pkg: path.basename(path.dirname(rec.backup)), name: path.basename(file), backupName: path.basename(rec.backup) };
+  return [target, saved];
 }
 
 function walkFiles(dir) {
@@ -256,5 +284,6 @@ module.exports = {
   recordBuilt,
   writeGameFile,
   restoreAll,
+  earlierBuilt,
   deleteOldBackups,
 };

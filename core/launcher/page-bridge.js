@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('lukMods', {
   openFolder: () => ipcRenderer.invoke('lukmods:open-folder'),
   openLink: (name) => ipcRenderer.invoke('lukmods:open-link', name),
   revertAll: () => ipcRenderer.invoke('lukmods:revert-all'),
+  // a function of a mod's `calls` export (its own setting UI, e.g. the Reskinner's lists and models)
+  modCall: (modId, name, ...args) => ipcRenderer.invoke('lukmods:mod-call', modId, name, ...args),
   onStatus: (fn) => {
     ipcRenderer.on('lukmods:status', (_e, s) => fn(s));
   },

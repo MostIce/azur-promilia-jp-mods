@@ -2,8 +2,8 @@
  "format": 1,
  "name": "Azur Promilia (JP) mods by LUK.GG",
  "version": "0.5.0",
- "serial": 1796095581890,
- "created": "2026-12-01T03:26:21.890Z",
+ "serial": 1796199222580,
+ "created": "2026-12-02T08:13:42.580Z",
  "files": {
   "core/config.json": {
    "sha256": "a3208990ea7679573782f1a3652fa684fb65e95076f95ff2165d1df06a1a6442",
@@ -29,6 +29,10 @@
    "sha256": "4c9f6d694ee5a4779bde18df48ee00dc1abc962ba52c91ea06906ff461e431ad",
    "size": 2329
   },
+  "core/formats/serialized-file.js": {
+   "sha256": "3062b495e5cf0d161bbfd09680ddd85db3c7b65e996f53232987613ea78510c4",
+   "size": 10416
+  },
   "core/formats/static-text-config.js": {
    "sha256": "f08c573362f2c283fc44511da246c1f8b1f7f37828570fa000c0fe1f8423f5bc",
    "size": 3855
@@ -38,20 +42,20 @@
    "size": 3823
   },
   "core/formats/table-data.js": {
-   "sha256": "c625eaf25488c9ffb3ccdffbb189e0061eb18f149941fc2fab706a28b1f267fb",
-   "size": 8159
+   "sha256": "f05e4c2718dc94a1bd4d2c3201b92df4e1fc232a0370feb235489f30fb51f93e",
+   "size": 8382
   },
   "core/formats/unitycn-bundle.js": {
    "sha256": "60f2a928a8ae8a43777e35c3dd102f2f0294efd4b0c01f75fcd39546c4623847",
    "size": 9561
   },
   "core/formats/yooasset-manifest.js": {
-   "sha256": "f2bc7f5c1d1cbbdced568e1632b159c0f6fbd15ad7988fe0d6aa99bda11c77aa",
-   "size": 4120
+   "sha256": "854705a824437f2345e5dddd93d90ef2caaf324d4e54aa1301821016509b5f2a",
+   "size": 5601
   },
   "core/game-files/build-game-files.js": {
-   "sha256": "380b34a4b55f3bb1d648482b55ea7ba4dd33d730a772679b48398f44525bc216",
-   "size": 18508
+   "sha256": "7ad9dc8bfd44856914542726e22ff8623e98167ae01d953fcd6fccc93f1b822d",
+   "size": 23768
   },
   "core/game-files/build-worker.js": {
    "sha256": "3673e6436140df269e78df370efac09c04f04b1a0f6a9eaaa1bf0b7afa2fa572",
@@ -66,8 +70,8 @@
    "size": 6351
   },
   "core/game-files/originals-and-backups.js": {
-   "sha256": "18d28893ee1fe406e5aab21f7b45b035d90310921f900a991749d4a71ba215c1",
-   "size": 9649
+   "sha256": "24d63c95b885dbb887d4301d872112932848d04723f05c335d8beca9ba9882bd",
+   "size": 10998
   },
   "core/install/initialize.js": {
    "sha256": "0949a57f8b930fc8bb05fceac8cf2c138fba6bac7235bbb024fd1362566a1426",
@@ -82,20 +86,20 @@
    "size": 1941
   },
   "core/launcher/launcher-hooks.js": {
-   "sha256": "f13ceaa0f6ada5216582e16ce5ee8422afd5c2770f762710efcef62073efbfa7",
-   "size": 30415
+   "sha256": "2faeac4a965e7bb0c04627d188d9f553a6f650381fadcde5311239361e945b0b",
+   "size": 31851
   },
   "core/launcher/mod-window.js": {
    "sha256": "11753010fc5d5bd1ce60ed6f98c6574828e7f01559b3da7a70af076f647d1861",
    "size": 4823
   },
   "core/launcher/mods-window.js": {
-   "sha256": "b3161c9c60f6cc2e0cf4e81cf3e0a76e82888adf1bcd1fda485d287dd3b89c11",
-   "size": 39377
+   "sha256": "7710fdc43468bf4f8ee3dfded8b383c77f702b30358ebf54525e87d3295fe707",
+   "size": 40630
   },
   "core/launcher/page-bridge.js": {
-   "sha256": "11d7a69c4e791e6a6839beaa49820c92e4c82c7c9c64e51f2043c3f20b9ba8c7",
-   "size": 1079
+   "sha256": "728ee4f654303a5ce7bc427a276ef2fb83657c94657b76d1694bfd248e6d348e",
+   "size": 1280
   },
   "core/system/find-launcher-and-game.js": {
    "sha256": "329243cee97058a3abcc59aab42b36064f1d9ed595bffb189685f8a0f684d287",
@@ -134,8 +138,8 @@
    "size": 6433
   },
   "mods/localization/translations/en.csv": {
-   "sha256": "eae1e7859d4ea9426adb06e239a47a8af21bbdb6ea2da3aa2368b71085b28cd6",
-   "size": 13126383
+   "sha256": "1c306165740eab14670f351f6ce7b12522ee7e8331d04d749fcb79ac111ed5a3",
+   "size": 13341363
   },
   "mods/localization/translations/languages.json": {
    "sha256": "600ee676688822eef00bfaf8e91abdb763ce93272d99e999854c866488822d0d",
@@ -148,6 +152,42 @@
   "mods/mob-distance/mod.json": {
    "sha256": "f45bb85c530fc7d8140cb9cc7555e5e53c08becbfcc249ade0bf6e7de08c8099",
    "size": 681
+  },
+  "mods/reskinner/build.js": {
+   "sha256": "dc6e4a3ff81d5b591ff49128a66069abe4c98bd3f5790895d1cd92f57487add0",
+   "size": 6313
+  },
+  "mods/reskinner/catalog.js": {
+   "sha256": "7de34f688aacc2516e3b26b80a805e530bd279d2c6f106751ba6a023f78591df",
+   "size": 13261
+  },
+  "mods/reskinner/game-assets.js": {
+   "sha256": "33984251185afc4142655672cb21749066511c56840ea8033b293755277ec440",
+   "size": 10768
+  },
+  "mods/reskinner/mod.json": {
+   "sha256": "63d12d64b1fd5548be283ebe69239a375f7a3bc2c8c20dccd09f93c857026abd",
+   "size": 663
+  },
+  "mods/reskinner/models.js": {
+   "sha256": "db06e40bf8dd0e55271db0254c7fa69e76c9515d5b72e598b7133c00f8e9357a",
+   "size": 17188
+  },
+  "mods/reskinner/reskinner-page.js": {
+   "sha256": "a8e7a7de3c15569ecfce3b0835d325cf9a6a713e0a9c0eb6b7cec8575e8a2979",
+   "size": 50781
+  },
+  "mods/reskinner/reskinner.js": {
+   "sha256": "08afc42f2e0893ac739e22e328bb923c0a85a4349ca2bb643c84893cc73fddb2",
+   "size": 15473
+  },
+  "mods/reskinner/textures.js": {
+   "sha256": "42065201f225aa8a8aacccc3667c3ff69c553cd2734570b4186f0be869426263",
+   "size": 11509
+  },
+  "mods/reskinner/worker.js": {
+   "sha256": "6c531d8bce59503de24ac9abc9c216e93d54139b4f481f77e3fccf6df71ba066",
+   "size": 5033
   },
   "mods/wiki/build-index.js": {
    "sha256": "4d6befe8bb849aee8711b350d7b0fdadef8484aea923dd1ed18a15264bc42f87",
