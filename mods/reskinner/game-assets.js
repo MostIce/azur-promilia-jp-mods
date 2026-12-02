@@ -26,6 +26,7 @@ function writeIndexFile(file, count, parts) {
       if (id < count) part.copy(table, 16 * id, at + 4, at + 20);
     }
   }
+  if (!file) return table;
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
   for (const old of fs.readdirSync(dir)) if (/^cab-index-.*\.bin$/.test(old) && path.join(dir, old) !== file) fs.rmSync(path.join(dir, old), { force: true });
@@ -45,7 +46,8 @@ function open({ modDir, gameDir, light = false }) {
   const pool = core('formats/string-pool');
   const mmap = core('formats/mmap-cipher');
   const unitycn = core('formats/unitycn-bundle');
-  const sf = core('formats/serialized-file');
+  // the core's reader plus the UnityPy-compatible writer the outfit builder needs (serialized-file.js)
+  const sf = require('./serialized-file');
   const tableData = core('formats/table-data');
   const folder = core('system/mod-folder');
   const dataDir = folder.dataDir(modDir);
@@ -86,8 +88,8 @@ function open({ modDir, gameDir, light = false }) {
   }
   if (light) poolPlain = null;
   let cabs = null; // cab name -> bundle id
-  const cabOf = (cab) => {
-    if (!cabs) cabs = cabIndex();
+  const cabOf = (cab, readOnly) => {
+    if (!cabs) cabs = cabIndex(readOnly);
     return cabs.get(cab.toLowerCase());
   };
 
@@ -175,7 +177,7 @@ function open({ modDir, gameDir, light = false }) {
     }
   };
 
-  function cabIndex() {
+  function cabIndex(readOnly) {
     const out = new Map();
     let table = null;
     try {
@@ -183,7 +185,7 @@ function open({ modDir, gameDir, light = false }) {
       if (table.length !== 16 * m.bundles.count) table = null;
     } catch {}
     // not built yet (the launcher builds it with several workers; on its own, in this thread)
-    if (!table) table = writeIndex([indexPart()]);
+    if (!table) table = readOnly ? writeIndexFile(null, m.bundles.count, [indexPart()]) : writeIndex([indexPart()]);
     const zero = Buffer.alloc(16);
     for (let id = 0; id < m.bundles.count; id++) {
       const key = table.subarray(16 * id, 16 * id + 16);
@@ -235,12 +237,12 @@ function open({ modDir, gameDir, light = false }) {
     return b.values.get(obj.pathId);
   };
   /** The object a PPtr points to: { b, obj } or null. */
-  function resolve(b, pptr) {
+  function resolve(b, pptr, { readOnly = false } = {}) {
     if (!pptr || String(pptr.m_PathID) === '0') return null;
     let target = b;
     if (pptr.m_FileID) {
       const cab = b.objects.externals[pptr.m_FileID - 1];
-      const id = cab && cabOf(cab);
+      const id = cab && cabOf(cab, readOnly);
       if (id === undefined) return null;
       target = bundle(id);
     }

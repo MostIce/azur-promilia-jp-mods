@@ -10,7 +10,8 @@
 //   'static-text-config'  default_package: the fixed interface labels (buttons, toggles)
 //   'camera-config'      default_package: the camera prefabs (fade fields and the pitch clamp)
 //   'asset-packs'         whole packs a mod staged (the Reskinner's unit table):
-//                         each pack replaces its original, and the staged
+//                         each pack replaces its original (in the download cache, or
+//                         a pack the game installed in StreamingAssets), and the staged
 //                         manifest's bundle and asset records are merged into the core's manifest
 // When the rebuilt label bundle no longer fits in its old place it is added at the end of its
 // pack, and its entry in default_package's manifest (+ .hash) is pointed at it.
@@ -173,11 +174,17 @@ async function applyStage(stageDir, outputs, ctx) {
     throw new Error(`The staged models in ${stageDir} are missing or damaged (${e.message}). Apply changes again.`);
   }
   // manifests first: a pack is checked against its package's original manifest
+  const builtIn = path.join(gameDir, 'AzurPromiliaJP_Data', 'StreamingAssets', '.res');
+  const inside = (rel) => rel[0] !== '..' && !path.isAbsolute(rel[0]);
   const list = (plan.files || []).map((f) => {
     const file = path.resolve(gameDir, f.path);
     const rel = path.relative(res, file).split(path.sep);
-    if (rel[0] === '..' || path.isAbsolute(rel[0]) || rel.length !== 3) throw new Error(`The staged file ${f.path} is not in the game's download cache.`);
-    return { ...f, file, pkg: rel[0], folder: rel[1], name: rel[2] };
+    if (inside(rel) && rel.length === 3) return { ...f, file, pkg: rel[0], folder: rel[1], name: rel[2] };
+    // a pack the game installed with itself (StreamingAssets\.res\<package>\<pack>.r, not
+    // downloaded): it is changed where it is, as LUK.GG Studio does
+    const own = path.relative(builtIn, file).split(path.sep);
+    if (inside(own) && own.length === 2 && own[1].endsWith('.r')) return { ...f, file, pkg: own[0], folder: 'BundleFiles', name: own[1] };
+    throw new Error(`The staged file ${f.path} is not in the game's download cache.`);
   });
   list.sort((a, b) => (b.folder === 'ManifestFiles') - (a.folder === 'ManifestFiles'));
   let packCount = 0;

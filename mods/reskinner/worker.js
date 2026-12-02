@@ -176,7 +176,21 @@ if (workerData.job === 'previews') {
     result = { glb: d.glb, bytes: glb.length, bindings: records, motions, height };
   } else if (d.job === 'build-custom') {
     // the saved custom outfits' edits built into the game's files (LUK.GG Studio's builder, modbuild.js)
-    result = await require('./modbuild').build(A, d.modDirs, { outDir: d.out, log });
+    // built in a staging folder that replaces the last build only when complete (a failed build
+    // leaves no folder that looks like one)
+    const staging = `${d.out}.writing`;
+    fs.rmSync(staging, { recursive: true, force: true });
+    try {
+      result = await require('./modbuild').build(A, d.modDirs, { outDir: staging, log });
+    } catch (e) {
+      fs.rmSync(staging, { recursive: true, force: true });
+      throw e;
+    }
+    fs.rmSync(d.out, { recursive: true, force: true });
+    if (result.stage) {
+      fs.renameSync(staging, d.out);
+      result.stage = d.out;
+    } else fs.rmSync(staging, { recursive: true, force: true });
   } else if (d.job === 'stage') {
     result = require('./build').stage(A, { reskins: d.reskins, rows: d.rows, outDir: d.out });
   } else {
