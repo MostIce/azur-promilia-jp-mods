@@ -1,12 +1,23 @@
 'use strict';
 // The Reskinner's work off the launcher's main thread (reskinner.js starts one per job):
-//   workerData: { job: 'catalog' | 'icons' | 'model' | 'stage', modDir, gameDir, ...job fields }
+//   workerData: { job: 'prime' | 'index-part' | 'catalog' | 'icons' | 'model' | 'rigged' | 'stage', modDir, gameDir, ...job fields }
 // Posts { log } lines and { done } or { error }.
 const path = require('path');
 const fs = require('fs');
 const { parentPort, workerData } = require('worker_threads');
 
 const log = (m) => parentPort.postMessage({ log: m });
+
+// Character icons: the face close-ups of the game's party list (HeroS; the player character has
+// only per-outfit ones, _1 is the first), else the larger bust (HeroM).
+const ICON_ROOTS = ['Assets/Arts/UI/Icon/', 'Assets/ResourcesAssets/UI/Icon/'];
+const iconCandidates = (id) => [
+  ...[`HeroS/tex_icon_hero_s_${id}.png`, `HeroS/tex_icon_hero_s_${id}_1.png`].flatMap((p) => ICON_ROOTS.map((r) => ({ path: r + p, face: true }))),
+  ...ICON_ROOTS.map((r) => ({ path: `${r}HeroM/tex_icon_hero_m_${id}.png`, face: false })),
+];
+// The square of a face icon shown in the round frame (a share of the texture, from its top): the
+// face sits in the upper middle of the texture, which fades out toward its edges.
+const FACE = { size: 0.78, top: 0.06 };
 
 /** Character icons (64 px PNGs) into `out`: <id>.png, or <id>.none when the game has none. */
 function icons(A, ids, out) {
@@ -15,8 +26,9 @@ function icons(A, ids, out) {
   let made = 0;
   for (const id of ids) {
     try {
-      const asset = [`Assets/Arts/UI/Icon/HeroM/tex_icon_hero_m_${id}.png`, `Assets/ResourcesAssets/UI/Icon/HeroM/tex_icon_hero_m_${id}.png`].find((p) => A.paths.has(p));
-      if (!asset) throw new Error('no icon');
+      const found = iconCandidates(id).find((c) => A.paths.has(c.path));
+      if (!found) throw new Error('no icon');
+      const asset = found.path;
       const b = A.at(asset);
       const sprite = b.objects.find((o) => o.cls === 213);
       const sv = sprite && A.read(b, sprite);
@@ -30,7 +42,12 @@ function icons(A, ids, out) {
       const pixels = tv['image data'] && tv['image data'].length ? tv['image data'] : A.stream(tex.b, tv.m_StreamData);
       const image = pixels && textures.decode(tv.m_TextureFormat, pixels, tv.m_Width, tv.m_Height, 0);
       if (!image) throw new Error(`texture format ${tv.m_TextureFormat}`);
-      const r = sv && sv.m_RD.textureRect && sv.m_RD.textureRect.width > 0 ? sv.m_RD.textureRect : { x: 0, y: 0, width: image.w, height: image.h };
+      let r = sv && sv.m_RD.textureRect && sv.m_RD.textureRect.width > 0 ? sv.m_RD.textureRect : { x: 0, y: 0, width: image.w, height: image.h };
+      if (found.face) {
+        // the whole texture is laid out for the round frame (the sprite rect only trims its fade)
+        const side = Math.round(Math.min(image.w, image.h) * FACE.size);
+        r = { x: Math.round((image.w - side) / 2), y: Math.max(0, image.h - side - Math.round(image.h * FACE.top)), width: side, height: side };
+      }
       fs.writeFileSync(path.join(out, `${id}.png`), textures.png(crop(image, r, 64)));
       made++;
     } catch (e) {
@@ -94,11 +111,15 @@ if (workerData.job === 'previews') {
   parentPort.postMessage({ ready: true });
 } else (async () => {
   const d = workerData;
-  const A = require('./game-assets').open({ modDir: d.modDir, gameDir: d.gameDir });
+  const A = require('./game-assets').open({ modDir: d.modDir, gameDir: d.gameDir, light: d.job === 'index-part' });
   let result;
   if (d.job === 'prime') {
     A.index();
     result = { ok: true };
+  } else if (d.job === 'index-part') {
+    // one share of the CAB index (reskinner.js runs several at once and writes the file)
+    if (A.hasIndex()) result = { done: true };
+    else result = { file: A.indexFile, count: A.bundleCount, entries: A.indexPart(A.packGroups(d.of)[d.part]) };
   } else if (d.job === 'catalog') {
     result = require('./catalog').build(A, { modDir: d.modDir, log });
   } else if (d.job === 'icons') {
@@ -106,6 +127,13 @@ if (workerData.job === 'previews') {
   } else if (d.job === 'model') {
     writeModel(A, d.parts, d.out);
     result = { file: d.out };
+  } else if (d.job === 'rigged') {
+    // a custom version's edit project: skeleton and skin weights (models.js exportRigged)
+    const glb = require('./models').exportGlb(A, d.parts, { rigged: true });
+    fs.mkdirSync(path.dirname(d.out), { recursive: true });
+    fs.writeFileSync(`${d.out}.writing`, glb);
+    fs.renameSync(`${d.out}.writing`, d.out);
+    result = { file: d.out, bytes: glb.length };
   } else if (d.job === 'stage') {
     result = require('./build').stage(A, { reskins: d.reskins, rows: d.rows, outDir: d.out });
   } else {

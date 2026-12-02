@@ -15,6 +15,26 @@ const crypto = require('crypto');
 const PART_ROOT = 'Assets/ResourcesAssets/Character/Part/';
 
 /**
+ * Write a CAB index (`count` bundles, 16 bytes each) from index parts (20-byte entries: bundle id,
+ * then its CAB hash), whole or not at all, and remove other game builds' index files beside it.
+ */
+function writeIndexFile(file, count, parts) {
+  const table = Buffer.alloc(16 * count);
+  for (const part of parts) {
+    for (let at = 0; at + 20 <= part.length; at += 20) {
+      const id = part.readUInt32LE(at);
+      if (id < count) part.copy(table, 16 * id, at + 4, at + 20);
+    }
+  }
+  const dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const old of fs.readdirSync(dir)) if (/^cab-index-.*\.bin$/.test(old) && path.join(dir, old) !== file) fs.rmSync(path.join(dir, old), { force: true });
+  fs.writeFileSync(`${file}.writing`, table);
+  fs.renameSync(`${file}.writing`, file);
+  return table;
+}
+
+/**
  * light: only bundles by asset path (the decoded string pool is dropped once the paths are
  * mapped, which keeps a preview worker small; text() and tables() are then unavailable).
  */
@@ -76,43 +96,94 @@ function open({ modDir, gameDir, light = false }) {
    * but not encrypted, so only the first bytes of each bundle are read (once per game build;
    * kept in data\reskinner\cab-index-<build>.bin as 16-byte CAB hashes, one per bundle).
    */
+  const indexDir = path.join(dataDir, 'reskinner');
+  const indexFile = path.join(indexDir, `cab-index-${path.basename(manifestFile, '.bytes')}.bin`);
+
+  /** The bundles of each pack: Map(pack index -> [[bundle id, offset, size]]). */
+  function bundlesByPack() {
+    const byPack = new Map();
+    for (let id = 0; id < m.bundles.count; id++) {
+      const b = manifest.bundle(m, id);
+      if (!byPack.has(b.pack)) byPack.set(b.pack, []);
+      byPack.get(b.pack).push([id, b.offset, b.size]);
+    }
+    return byPack;
+  }
+
+  /** The packs split into `k` groups of about the same number of bundles (the same split every call). */
+  function packGroups(k) {
+    const groups = Array.from({ length: k }, () => ({ packs: [], count: 0 }));
+    const packs = [...bundlesByPack()].sort((a, b) => b[1].length - a[1].length || a[0] - b[0]);
+    for (const [pack, list] of packs) {
+      const g = groups.reduce((x, y) => (y.count < x.count ? y : x));
+      g.packs.push(pack);
+      g.count += list.length;
+    }
+    return groups.map((g) => g.packs.sort((a, b) => a - b));
+  }
+
+  /**
+   * The CAB names of the bundles in `packs` (pack indices; all when omitted): a Buffer of 20-byte
+   * entries (bundle id, uint32 LE, then the 16-byte CAB hash) for the bundles that name one.
+   */
+  function indexPart(packs) {
+    const lz4 = core('formats/lz4');
+    const byPack = bundlesByPack();
+    const wanted = packs ? packs.filter((p) => byPack.has(p)) : [...byPack.keys()];
+    const out = Buffer.alloc(20 * wanted.reduce((n, p) => n + byPack.get(p).length, 0));
+    let at = 0;
+    // one small read per bundle header, in file order. (Reading neighbouring headers together in
+    // 16-256 KB windows was measured slower: it copies gigabytes for 400k mostly small headers.)
+    const HEAD = 4096;
+    const WINDOW = HEAD;
+    const win = Buffer.alloc(WINDOW);
+    for (const packIndex of wanted) {
+      const pf = packFile(manifest.pack(m, packIndex).name);
+      if (!pf) continue;
+      const fd = fs.openSync(pf, 'r');
+      try {
+        let start = -1; // file offset of win[0]
+        let got = 0;
+        for (const [id, offset, size] of byPack.get(packIndex).slice().sort((x, y) => x[1] - y[1])) {
+          const want = Math.min(HEAD, size);
+          if (start < 0 || offset < start || offset + want > start + got) {
+            start = offset;
+            got = fs.readSync(fd, win, 0, WINDOW, offset);
+          }
+          const name = cabInHeader(win.subarray(offset - start, Math.min(got, offset - start + want)), lz4);
+          if (!name) continue;
+          out.writeUInt32LE(id, at);
+          Buffer.from(name, 'hex').copy(out, at + 4);
+          at += 20;
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+    return out.subarray(0, at);
+  }
+
+  /** Write data\reskinner\cab-index-<build>.bin from indexPart() results. */
+  const writeIndex = (parts) => writeIndexFile(indexFile, m.bundles.count, parts);
+
+  /** Whether this game build's CAB index is on disk. */
+  const hasIndex = () => {
+    try {
+      return fs.statSync(indexFile).size === 16 * m.bundles.count;
+    } catch {
+      return false;
+    }
+  };
+
   function cabIndex() {
-    const dir = path.join(dataDir, 'reskinner');
-    const file = path.join(dir, `cab-index-${path.basename(manifestFile, '.bytes')}.bin`);
     const out = new Map();
     let table = null;
     try {
-      table = fs.readFileSync(file);
+      table = fs.readFileSync(indexFile);
       if (table.length !== 16 * m.bundles.count) table = null;
     } catch {}
-    if (!table) {
-      table = Buffer.alloc(16 * m.bundles.count);
-      const lz4 = core('formats/lz4');
-      const byPack = new Map();
-      for (let id = 0; id < m.bundles.count; id++) {
-        const b = manifest.bundle(m, id);
-        if (!byPack.has(b.pack)) byPack.set(b.pack, []);
-        byPack.get(b.pack).push([id, b.offset, b.size]);
-      }
-      const head = Buffer.alloc(4096);
-      for (const [packIndex, list] of byPack) {
-        const pf = packFile(manifest.pack(m, packIndex).name);
-        if (!pf) continue;
-        const fd = fs.openSync(pf, 'r');
-        try {
-          for (const [id, offset, size] of list) {
-            const got = fs.readSync(fd, head, 0, Math.min(head.length, size), offset);
-            const name = cabInHeader(head.subarray(0, got), lz4);
-            if (name) Buffer.from(name, 'hex').copy(table, 16 * id);
-          }
-        } finally {
-          fs.closeSync(fd);
-        }
-      }
-      fs.mkdirSync(dir, { recursive: true });
-      for (const old of fs.readdirSync(dir)) if (/^cab-index-.*\.bin$/.test(old)) fs.rmSync(path.join(dir, old), { force: true });
-      fs.writeFileSync(file, table);
-    }
+    // not built yet (the launcher builds it with several workers; on its own, in this thread)
+    if (!table) table = writeIndex([indexPart()]);
     const zero = Buffer.alloc(16);
     for (let id = 0; id < m.bundles.count; id++) {
       const key = table.subarray(16 * id, 16 * id + 16);
@@ -225,7 +296,7 @@ function open({ modDir, gameDir, light = false }) {
   /** Make sure the CAB index exists (the slow, once-per-game-version step). */
   const index = () => cabOf('cab-00000000000000000000000000000000') === undefined;
 
-  return { gameDir, dataDir, files, manifest, m, manifestFile, paths, text, bundle, at, read, resolve, stream, tables: openTables, original, backupOf, sf, core, index };
+  return { gameDir, dataDir, files, manifest, m, manifestFile, paths, text, bundle, at, read, resolve, stream, tables: openTables, original, backupOf, sf, core, index, hasIndex, packGroups, indexPart, writeIndex, indexFile, bundleCount: m.bundles.count };
 }
 
 /** The hex hash of the first CAB-<hash> file named in a bundle's header, or null. */
@@ -259,4 +330,4 @@ function partAsset(assets, part) {
   return null;
 }
 
-module.exports = { open, partAsset, PART_ROOT };
+module.exports = { open, partAsset, writeIndexFile, PART_ROOT };

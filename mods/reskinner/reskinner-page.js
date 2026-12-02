@@ -7,8 +7,11 @@
 //   [ + Add outfit     ]
 //
 // Both lists are sorted by name and show each character's icon. Hovering an outfit in "Replace
-// with" opens a 3D preview beside the list (drag to turn, scroll to zoom) with Edit in Blender.
-// Custom versions are listed under their original as "Custom 1". The lists, icons and models come
+// with" opens a 3D preview beside the list (drag to turn, scroll to zoom) with Edit in Blender
+// (ready once the models are unpacked): it makes a custom copy of the outfit and opens it in
+// Blender, where saving updates the copy. Custom versions are listed under their original as
+// "Custom 1" and have a Delete custom outfit button. Names follow the game text language (Game
+// text language), read again when it changes. The lists, icons (face close-ups) and models come
 // from the installed game through the mod's calls (reskinner.js); the preview is a small WebGL
 // renderer for the .glb files models.js writes.
 (() => {
@@ -36,7 +39,7 @@
 .rsk-name, .rsk-sub { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rsk-sub { color:var(--rsk-dim); font-size:10.5px; font-weight:500; }
 .rsk-caret { width:14px; height:14px; color:var(--rsk-dim); flex:none; }
-.rsk-icon { width:30px; height:30px; flex:none; border-radius:5px; background:#16171b; overflow:hidden; display:flex; align-items:center;
+.rsk-icon { width:30px; height:30px; flex:none; border-radius:50%; background:#16171b; overflow:hidden; display:flex; align-items:center;
   justify-content:center; color:var(--rsk-dim); font-size:12px; }
 .rsk-icon canvas { width:30px; height:30px; display:block; }
 .rsk-add { width:100%; height:38px; padding:0 10px; border-radius:6px; border:1px dashed rgba(255,255,255,.16); background:none; color:var(--rsk-dim);
@@ -85,8 +88,14 @@
 .rsk-status .rsk-bar { width:70%; height:3px; border-radius:2px; background:rgba(255,255,255,.1); overflow:hidden; }
 .rsk-status .rsk-bar span { display:block; height:100%; background:#7cc4ff; transition:width .3s; }
 .rsk-hint { position:absolute; left:0; right:0; bottom:6px; color:var(--rsk-dim); font-size:10.5px; font-weight:450; text-align:center; pointer-events:none; }
-.rsk-viewer-foot { padding:8px; }
-.rsk-blender { width:100%; padding:8px 10px; border-radius:6px; border:1px solid rgba(255,255,255,.08); background:#2b2d34; color:var(--rsk-text); cursor:pointer;
+.rsk-viewer-foot { padding:8px; display:flex; gap:6px; }
+.rsk-delete { flex:none; padding:8px 10px; border-radius:6px; border:1px solid rgba(248,113,113,.45); background:rgba(220,38,38,.22); color:#fecaca;
+  cursor:pointer; font:inherit; white-space:nowrap; }
+.rsk-delete:hover:not([disabled]) { background:rgba(220,38,38,.38); color:#fff; }
+.rsk-delete[disabled] { opacity:.5; cursor:default; }
+.rsk-delete[hidden], .rsk-blender[hidden] { display:none; }
+.rsk-option.rsk-custom.rsk-off { opacity:.8; }
+.rsk-blender { flex:1; min-width:0; padding:8px 10px; border-radius:6px; border:1px solid rgba(255,255,255,.08); background:#2b2d34; color:var(--rsk-text); cursor:pointer;
   font:inherit; white-space:nowrap; }
 .rsk-blender:hover:not([disabled]) { background:#34363e; }
 .rsk-blender[disabled] { opacity:.5; cursor:default; }
@@ -127,6 +136,11 @@
     studio: null, // { found, version } | { found: false }
     rows: null, // the catalog's appearances
     byVariant: new Map(),
+    language: null, // the game text language of the names in `rows`
+    shownLanguage: undefined, // the language the launcher's settings name (its status)
+    reload: false, // load again once the current load is done
+    unpacked: false, // every outfit's model is unpacked (Edit in Blender copies one)
+    needBlender: false, // no Blender was found: Locate Blender… is offered
     loading: false,
     refreshed: false,
     error: '',
@@ -150,14 +164,19 @@
   };
 
   async function load(refresh) {
-    if (S.loading) return;
+    if (S.loading) {
+      S.reload = true;
+      return;
+    }
     S.loading = true;
+    S.reload = false;
     S.error = '';
     redraw();
     try {
       const c = await S.call('catalog', { refresh: Boolean(refresh) });
       S.studio = { found: true };
       S.rows = c.appearances || [];
+      S.language = c.language || null;
       S.byVariant = new Map(S.rows.map((r) => [r.variant, r]));
     } catch (e) {
       S.error = cleanError(e);
@@ -165,6 +184,23 @@
     S.loading = false;
     redraw();
     if (S.rows && !S.iconsAsked) loadIcons();
+    if (S.reload) load(true);
+  }
+
+  // The names follow the game text language: when Apply changes (or the launcher) changes it,
+  // or a build that downloaded its translation ends, the lists are read again.
+  let wasBusy = false;
+  if (window.lukMods && typeof window.lukMods.onStatus === 'function') {
+    window.lukMods.onStatus((s) => {
+      const loc = s && Array.isArray(s.mods) ? s.mods.find((m) => m.id === 'localization') : null;
+      const setting = loc && (loc.settings || []).find((x) => x.key === 'language');
+      const language = (setting && setting.value) || 'ja';
+      const changed = language !== S.shownLanguage;
+      const built = wasBusy && !(s && s.busy);
+      S.shownLanguage = language;
+      wasBusy = Boolean(s && s.busy);
+      if (S.rows && (changed || built) && language !== S.language) load(true);
+    });
   }
 
   const cleanError = (e) => String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -211,7 +247,8 @@
   const outfitSources = () => (S.rows || []).filter((r) => r.targets && r.targets.length).sort(byName).map((r) => ({ value: r.variant, row: r, name: r.name, sub: subOf(r), label: r.label }));
 
   /** Replace with: the outfit itself (no change), every compatible outfit, and their custom
-   *  versions right below them ("Custom 1"). */
+   *  versions right below them ("Custom 1"). A custom version can be previewed, edited and
+   *  deleted; showing it in the game comes later, so it cannot be chosen yet. */
   function outfitChoices(character) {
     const source = S.byVariant.get(character);
     if (!source) return [];
@@ -219,12 +256,14 @@
     const out = [];
     for (const r of rows.sort(byName)) {
       out.push({ value: `v:${r.variant}`, row: r, name: r.name, label: r.label, sub: r.variant === source.variant ? `${subOf(r)} · no change` : subOf(r) });
-      if (r.edit) out.push({ value: `e:${r.variant}`, row: r, name: r.name, label: r.label, sub: `${subOf(r)} · Custom 1`, custom: true, editStamp: r.editStamp });
+      for (const c of r.customs || []) {
+        out.push({ value: `e:${r.variant}#${c.n}`, row: r, name: r.name, label: `${r.label} · Custom ${c.n}`, sub: `${subOf(r)} · Custom ${c.n} · preview only`, custom: true, off: true, editStamp: c.stamp });
+      }
     }
     return out;
   }
 
-  const outfitLabel = (choice) => (choice.custom ? `${choice.label} · custom 1` : choice.label);
+  const outfitLabel = (choice) => choice.label;
 
   // ------------------------------------------------------------------ the field
 
@@ -548,15 +587,23 @@
       stage.append(canvas, hint, status);
       const foot = el('div', 'rsk-viewer-foot');
       const blender = el('button', 'rsk-blender', 'Edit in Blender');
-      blender.title = 'Open this outfit in the Blender installed on this computer.';
-      foot.append(blender);
+      const remove = el('button', 'rsk-delete', 'Delete custom outfit');
+      remove.hidden = true;
+      remove.title = 'Delete this custom outfit and its Blender file.';
+      // in Edit in Blender's place while no Blender is found
+      const locate = el('button', 'rsk-blender', 'Locate Blender…');
+      locate.hidden = true;
+      locate.title = 'Choose blender.exe (an installed, portable or unpacked Blender). It is remembered.';
+      foot.append(blender, locate, remove);
       panel.append(stage, foot);
-      parts = { stage, canvas, status, hint, blender };
+      parts = { stage, canvas, status, hint, blender, remove, locate };
 
       panel.addEventListener('click', (e) => e.stopPropagation()); // a click outside the popup closes it
       panel.addEventListener('mouseenter', () => clearTimeout(hideTimer));
       panel.addEventListener('mouseleave', () => leave());
       blender.addEventListener('click', () => editInBlender());
+      remove.addEventListener('click', () => deleteCustom());
+      locate.addEventListener('click', () => locateBlender());
 
       // drag to turn, wheel to zoom
       let drag = null;
@@ -641,7 +688,8 @@
       }
     }
 
-    // While a model is not there yet: what the launcher is doing (the first previews unpack every model).
+    // While a model is not there yet: what the launcher is doing (indexing the game's files the
+    // first time per game version; otherwise exporting this one outfit).
     let polling = 0;
     function watchUnpacking(t) {
       clearInterval(polling);
@@ -651,10 +699,8 @@
         try {
           u = await S.call('unpacking');
         } catch {}
-        if (t !== token) return;
-        const later = 'This only happens the first time. Later previews open instantly.';
-        if (u && u.phase === 'index') status('Getting the game’s files ready for previews…', later);
-        else if (u && u.phase === 'models' && u.total) status(`Unpacking the game’s models for previews (${u.done} of ${u.total})…`, later, u.done / u.total);
+        if (t !== token || model) return; // the model came while this tick waited
+        if (u && u.phase === 'index') status('Getting the game’s files ready for previews…', 'This only happens the first time. Later previews open quickly.');
         else status('Loading…');
       };
       tick();
@@ -670,9 +716,11 @@
       place(anchor);
       if (shown && shown.value === choice.value && shown.editStamp === choice.editStamp) return;
       shown = choice;
-      parts.blender.disabled = false;
+      working = false;
       const t = ++token;
       model = null;
+      buttons();
+      watchReady();
       clearTimeout(loadTimer);
       clearInterval(polling);
       if (!gl) {
@@ -719,6 +767,7 @@
       view.spin = true;
       status('');
       remember(key, m);
+      buttons(); // the outfit is unpacked: Edit in Blender can export it
       kick();
     }
 
@@ -748,38 +797,123 @@
       model = null;
       token++;
       clearTimeout(loadTimer);
+      clearTimeout(readyTimer);
       clearInterval(polling);
     }
 
+    // Edit in Blender exports the shown outfit from the game: it waits until the game's files are
+    // indexed and the outfit's preview has been unpacked (shown).
+    let working = false; // a Blender or delete call is running
+    let readyTimer = 0;
+    function buttons() {
+      if (!parts) return;
+      const custom = Boolean(shown && shown.custom);
+      const unpacked = S.unpacked && Boolean(model);
+      parts.blender.disabled = working || !unpacked;
+      parts.blender.title = !unpacked
+        ? 'Available once this outfit is unpacked from the game (its preview is shown).'
+        : custom
+          ? 'Open this custom outfit in Blender. Saving in Blender (Ctrl+S) updates it.'
+          : 'Make a custom copy of this outfit and open it in Blender. Saving in Blender (Ctrl+S) updates the copy.';
+      parts.remove.hidden = !custom;
+      parts.remove.disabled = working;
+      parts.blender.hidden = Boolean(S.needBlender);
+      parts.locate.hidden = !S.needBlender;
+      parts.locate.disabled = working;
+    }
+    function watchReady() {
+      clearTimeout(readyTimer);
+      if (S.unpacked || !panel || panel.hidden) return;
+      S.call('unpacking')
+        .then((u) => {
+          S.unpacked = Boolean(u && u.ready);
+          buttons();
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!S.unpacked && panel && !panel.hidden) readyTimer = setTimeout(watchReady, 1000);
+        });
+    }
+
+    // a save in Blender updates the custom version: read the lists again when the launcher is back in front
+    let watchingFocus = false;
+    function reloadOnFocus() {
+      if (watchingFocus) return;
+      watchingFocus = true;
+      const again = () => {
+        window.removeEventListener('focus', again);
+        watchingFocus = false;
+        load(true);
+      };
+      window.addEventListener('focus', again);
+    }
+
     async function editInBlender() {
-      if (!shown) return;
+      if (!shown || working || !S.unpacked) return;
       const choice = shown;
-      parts.blender.disabled = true;
-      status('Opening Blender…');
+      working = true;
+      buttons();
+      status(choice.custom ? 'Opening Blender…' : 'Making a custom copy and opening Blender…');
       try {
-        let r = await S.call('edit', choice.value, false);
-        if (r && r.confirm) {
-          if (!window.confirm(r.confirm)) {
-            status('');
-            parts.blender.disabled = false;
-            return;
-          }
-          r = await S.call('edit', choice.value, true);
-        }
+        const r = await S.call('edit', choice.value);
+        S.needBlender = Boolean(r && r.needBlender);
         if (shown === choice) {
           status((r && r.message) || 'Blender opened.');
-          setTimeout(() => shown === choice && model && status(''), 4000);
+          if (!S.needBlender) setTimeout(() => shown === choice && model && status(''), 5000);
         }
-        // a save in Blender adds or updates the custom version: look again when the launcher is back in front
-        const again = () => {
-          window.removeEventListener('focus', again);
-          load(true);
-        };
-        window.addEventListener('focus', again);
+        if (!S.needBlender) {
+          if (!choice.custom) load(true); // the new custom version is listed under its outfit
+          reloadOnFocus();
+        }
       } catch (e) {
         if (shown === choice) status(cleanError(e));
       }
-      if (shown === choice) parts.blender.disabled = false;
+      working = false;
+      if (shown === choice) buttons();
+    }
+
+    // Blender was not found: choose blender.exe (kept for later), then edit as asked
+    async function locateBlender() {
+      if (!shown || working) return;
+      const choice = shown;
+      working = true;
+      buttons();
+      try {
+        const r = await S.call('locateBlender');
+        working = false;
+        if (r && !r.canceled) {
+          S.needBlender = false;
+          if (shown === choice) {
+            status(r.message);
+            buttons();
+            editInBlender();
+          }
+          return;
+        }
+      } catch (e) {
+        if (shown === choice) status(cleanError(e));
+      }
+      working = false;
+      if (shown === choice) buttons();
+    }
+
+    async function deleteCustom() {
+      if (!shown || !shown.custom || working) return;
+      const choice = shown;
+      if (!window.confirm(`Delete ${choice.label}? Its model and Blender file are removed. This cannot be undone.`)) return;
+      working = true;
+      buttons();
+      try {
+        await S.call('deleteCustom', choice.value);
+        for (const k of [...files.keys()]) if (k.startsWith(`${choice.value}|`)) files.delete(k);
+        closeList();
+        hide();
+        load(true);
+      } catch (e) {
+        if (shown === choice) status(cleanError(e));
+      }
+      working = false;
+      if (shown === choice) buttons();
     }
 
     // ---- drawing
