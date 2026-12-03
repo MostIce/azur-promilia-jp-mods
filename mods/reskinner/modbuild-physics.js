@@ -2,6 +2,7 @@
 'use strict';
 // MagicaCloth2 and carrier skinning after LUK.GG Studio's modbuild.py (MIT).
 const crypto = require('crypto');
+const { clothPhysicsAsset } = require('./game-assets');
 const { boneWorld, bonePaths, hash, transform, inverse, matTo, xyz, asVec, vec, norm, sub, transfer } = require('./modbuild-math');
 const { weights } = require('./modbuild-mesh');
 const SPRING = 10;
@@ -115,9 +116,8 @@ function skin(tree, layout, md, entries, edit) {
 }
 
 function clothHolder(builder, part) {
-  const name = /ast_(1_\d+_cloth_\d+)_/.exec(part)?.[1];
-  return name && builder.withField('Assets/ResourcesAssets/Character/MagicaCloth2/ast_' + name + '.asset',
-    'magicaCloth2ComponentDatas');
+  const asset = clothPhysicsAsset(part);
+  return asset && builder.withField(asset, 'magicaCloth2ComponentDatas');
 }
 
 function clothComponents(builder, part) {

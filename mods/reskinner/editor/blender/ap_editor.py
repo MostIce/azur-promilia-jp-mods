@@ -27,6 +27,7 @@ def _parse():
     # LUK.GG Reskinner: "store" picks where Save keeps the edit (see _edits_api)
     for name in ("name", "mods", "presets", "edits", "motions", "title", "character-id", "skin", "base-revision", "store"):
         parser.add_argument(f"--{name}", default="")
+    parser.add_argument("--no-game-cloth-physics", action="store_true")
     return parser.parse_known_args(
         sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     )[0]
@@ -364,7 +365,9 @@ class AP_PT_editor_jiggle(EditorPanel, bpy.types.Panel):
         scene = context.scene
         layout = self.layout
         capabilities = tools.model_capabilities()
-        if capabilities["native_chest"]:
+        if ARGS.no_game_cloth_physics:
+            layout.label(text="Jiggle settings are Blender preview only for this outfit", icon="INFO")
+        elif capabilities["native_chest"]:
             layout.label(text="Chest physics: built into the game", icon="CHECKMARK")
         else:
             layout.label(text="This outfit has no native chest physics", icon="INFO")
@@ -399,7 +402,7 @@ class AP_PT_editor_jiggle(EditorPanel, bpy.types.Panel):
             box.prop(scene, f"ap_phys_{part}_{key}", text=spec[0], slider=True)
         if part != "chest" and not getattr(scene, f"ap_jz_{part}"):
             box.label(text=f"{part.capitalize()} jiggle is off", icon="INFO")
-        elif part == "bust":
+        elif part == "bust" and not ARGS.no_game_cloth_physics:
             box.label(text="Adds to the game's own chest physics", icon="INFO")
         feel = tools.spring_feel(
             getattr(scene, f"ap_phys_{part}_spring"), getattr(scene, f"ap_phys_{part}_damping")

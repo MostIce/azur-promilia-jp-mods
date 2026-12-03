@@ -333,4 +333,9 @@ function partAsset(assets, part) {
   return null;
 }
 
-module.exports = { open, partAsset, writeIndexFile, PART_ROOT };
+function clothPhysicsAsset(part) {
+  const name = /ast_(1_\d+_cloth_\d+)_/.exec(part)?.[1];
+  return name && 'Assets/ResourcesAssets/Character/MagicaCloth2/ast_' + name + '.asset';
+}
+
+module.exports = { open, partAsset, clothPhysicsAsset, writeIndexFile, PART_ROOT };

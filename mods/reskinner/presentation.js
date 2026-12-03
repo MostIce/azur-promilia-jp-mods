@@ -28,7 +28,7 @@ function idOf(variant) {
 }
 
 /**
- * pairs: [{ source, target (catalog appearances), sourceUnits: Set<unit id>, donorUnits: Set<unit id> }].
+ * pairs: [{ source, target (catalog appearances), animatorConfig, sourceUnits, donorUnits }].
  * Writes cells into `data` (the table data, a copy of `original`); `touched` (offset -> bytes)
  * catches two reskins that set one cell differently. Returns { strings: Map<id, text>, cells, notes }.
  */
@@ -107,6 +107,16 @@ function apply(A, T, pairs, data, original, touched) {
   };
   const mapText = (text, from, to) => String(text || '').split(',').map((p) => mapPath(p, from, to)).join(',');
 
+  // A dorm outfit can share the field outfit's preview config and have no timeline of its own.
+  const sharedPreview = ({ target, animatorConfig }) => {
+    if (target.kind !== 'dorm-special') return null;
+    const config = String(animatorConfig || '').split(',').find((p) => p.startsWith('Config/PlayableConfig/UIPreview/'));
+    const variant = config && /^Config\/PlayableConfig\/UIPreview\/ast_(\d+_\d+)_(\d+)(_p\d+)?\.asset$/.exec(config);
+    if (!variant || variant[2] !== String(target.id) || !target.variant.startsWith(`pre_${variant[1]}_`) || !exists(config)) return null;
+    const folder = `Timeline/UI/Hero/${variant[2]}${variant[3] || ''}`;
+    return exists(`${folder}/pre_ui_timelineAsset_Base.prefab`) && exists(`${folder}/timeline_UIDetail.playable`) ? folder : null;
+  };
+
   // how many cells use each string (a string used elsewhere too keeps its text)
   let uses = null;
   const sharedString = (id) => {
@@ -175,7 +185,12 @@ function apply(A, T, pairs, data, original, touched) {
       for (const name of CLOTHING_PATHS) {
         if (!has(clothing, name) || clothing.t.types[clothing.col.get(name)] !== 'string') continue;
         const text = String(A.text(cell(clothing, row, name)) || '');
-        if (text) setText(clothing, row, name, mapText(text, from, to), who);
+        if (!text) continue;
+        let mapped = mapText(text, from, to);
+        if (name === 'uiperform' && mapped === text && /^Timeline\/UI\/Hero\/[^/]+$/.test(text)) {
+          mapped = sharedPreview(p) || text;
+        }
+        setText(clothing, row, name, mapped, who);
       }
       const w = weaponOf(to);
       if (w !== null && has(clothing, 'weaponDefault')) {

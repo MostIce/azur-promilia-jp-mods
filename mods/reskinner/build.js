@@ -14,6 +14,7 @@ const { relative } = require('./catalog');
 const UNIT_FIELDS = ['model', 'animatorConfig', 'animatorTimelinePreload', 'animBakeConfig', 'modelScale', 'photoPose', 'photoExpr',
   'colliderId', 'colliderParm', 'bloodBarNode', 'bloodBarPos', 'fallowCamShift', 'swimmingFollowCamShift', 'focusCamShift',
   'focusMountCamShift', 'CatchfollowCamShift'];
+const ANIMATION_FIELDS = ['animatorConfig', 'animatorTimelinePreload', 'animBakeConfig'];
 const SIZE = { int: 4, float: 4, bool: 4, string: 4, long: 8 };
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
@@ -27,6 +28,7 @@ function stage(A, { reskins, rows, outDir }) {
   const t = T.layout('unit');
   const col = new Map(t.names.map((n, i) => [n, i]));
   const fields = UNIT_FIELDS.filter((f) => col.has(f));
+  const animationFields = ANIMATION_FIELDS.filter((f) => col.has(f));
   if (!col.has('id') || !col.has('model')) throw new Error('The game\'s unit table has an unexpected layout.');
   const models = t.rows.map((r) => String(A.text(r[col.get('model')]) || '').split(','));
   const unitsUsing = (prefab) => {
@@ -39,6 +41,21 @@ function stage(A, { reskins, rows, outDir }) {
   let changed = 0;
   const donorsUsed = new Map();
   const pairs = []; // for presentation.js: icons, character screen, cosmetics, weapon
+  const unitId = (i) => t.rows[i][col.get('id')];
+  const firstUnit = (indices) => indices.reduce((a, b) => (unitId(b) < unitId(a) ? b : a));
+  const cell = (i, f) => t.base + t.width * i + t.offsets[col.get(f)];
+  const snapshot = (i, names) => names.map((f) => original.subarray(cell(i, f),
+    cell(i, f) + SIZE[t.types[col.get(f)]]).toString('hex')).join();
+  const configOf = (i) => col.has('animatorConfig') ? A.text(t.rows[i][col.get('animatorConfig')]) : '';
+  const fieldAnimation = (target, donor) => {
+    if (target.kind !== 'dorm-special') return donor;
+    const field = rows.find((row) => row.kind === 'default' && row.id === target.id && row.targets.includes(target.variant));
+    const candidates = field ? unitsUsing(field.prefab) : [];
+    if (!candidates.length || new Set(candidates.map((i) => snapshot(i, animationFields))).size !== 1) return donor;
+    const reference = firstUnit(candidates);
+    const world = String(configOf(reference) || '').split(',').find((p) => p.startsWith('Config/PlayableConfig/World/'));
+    return world && A.paths.has('Assets/ResourcesAssets/' + world) ? reference : donor;
+  };
   for (const r of reskins) {
     const source = byVariant.get(r.character);
     // 'v:<outfit>' or a custom version 'e:<outfit>#<n>': the unit rows take <outfit>'s model; a
@@ -55,18 +72,19 @@ function stage(A, { reskins, rows, outDir }) {
     const sources = unitsUsing(source.prefab);
     const donors = unitsUsing(target.prefab);
     if (!sources.length || !donors.length) throw new Error(`${target.label} cannot replace ${source.label}: one of them has no unit row in the game.`);
-    const snapshot = (i) => fields.map((f) => original.subarray(t.base + t.width * i + t.offsets[col.get(f)], t.base + t.width * i + t.offsets[col.get(f)] + SIZE[t.types[col.get(f)]]).toString('hex')).join();
-    if (new Set(donors.map(snapshot)).size !== 1) throw new Error(`${target.label} has several different setups in the unit table; it cannot be used yet.`);
-    const donor = donors.reduce((a, b) => (t.rows[b][col.get('id')] < t.rows[a][col.get('id')] ? b : a));
+    if (new Set(donors.map((i) => snapshot(i, fields))).size !== 1) throw new Error(`${target.label} has several different setups in the unit table; it cannot be used yet.`);
+    const donor = firstUnit(donors);
+    // Dorm-only state lists can omit locomotion, combat and the character-screen setup.
+    const animation = fieldAnimation(target, donor);
     donorsUsed.set(target.variant, true);
-    const unitId = (i) => t.rows[i][col.get('id')];
-    pairs.push({ source, target, sourceUnits: new Set(sources.map(unitId)), donorUnits: new Set(donors.map(unitId)) });
+    const animatorConfig = configOf(animation);
+    pairs.push({ source, target, animatorConfig, sourceUnits: new Set(sources.map(unitId)), donorUnits: new Set(donors.map(unitId)) });
     for (const s of sources) {
       for (const f of fields) {
         const c = col.get(f);
         const n = SIZE[t.types[c]];
-        const at = t.base + t.width * s + t.offsets[c];
-        const from = t.base + t.width * donor + t.offsets[c];
+        const at = cell(s, f);
+        const from = cell(animationFields.includes(f) ? animation : donor, f);
         const value = original.subarray(from, from + n);
         if (touched.has(at) && !touched.get(at).equals(value)) throw new Error(`Two reskins change the same unit row (${source.label}).`);
         touched.set(at, Buffer.from(value));

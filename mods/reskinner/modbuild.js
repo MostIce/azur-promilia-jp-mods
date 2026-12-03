@@ -171,13 +171,19 @@ class Builder {
     if (!(scale >= 0.3 && scale <= 2)) throw new Error('skirt_length must be between 0.3 and 2.0.');
     const families = new Map();
     const springs = new Map();
+    const skippedSkin = new Set();
     for (const e of [...this.mod.edits, ...this.deletedMeshes()]) {
       if (e.action === 'skin' && !physics.clothComponents(this, e.part)) {
-        this.notes.push('Jiggle skipped: no MagicaCloth2 component list for ' + e.part);
+        skippedSkin.add(e.part);
         continue;
       }
       if (!families.has(e.part)) families.set(e.part, []);
       families.get(e.part).push(e);
+    }
+    for (const part of skippedSkin) {
+      const note = 'Jiggle skipped: no MagicaCloth2 component list for ' + part;
+      this.notes.push(note);
+      this.log(note);
     }
     for (const [part, edits] of families) {
       const ref = this.part(part);

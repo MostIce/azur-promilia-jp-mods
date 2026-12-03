@@ -19,7 +19,7 @@ const childProcess = require('child_process');
 
 const APPEARANCE = /^[A-Za-z0-9_.-]{1,120}$/;
 const OUTFIT = /^(?:v:[A-Za-z0-9_.-]{1,120}|e:[A-Za-z0-9_.-]{1,120}#\d{1,4})$/; // e: a custom version, <variant>#<n>
-const CATALOG_VERSION = 3; // bump when catalog.js changes what it lists
+const CATALOG_VERSION = 4; // bump when catalog.js changes what it lists
 const MODEL_VERSION = 2; // bump when models.js changes the previews (2: 256 px textures)
 const MODELS_CAP = 100 * 1024 * 1024; // preview files kept (least recently shown removed first)
 const PREVIEW_IDLE = 60 * 1000; // preview workers close this long after the last request
@@ -161,7 +161,7 @@ async function prepare({ settings, dir, log, progress = () => {} }) {
   return result(stage.dir, custom);
 }
 
-const STAGE_VERSION = 2; // bump when build.js or presentation.js change what they stage (2: icons, character screen, cosmetics, weapon)
+const STAGE_VERSION = 4; // bump when build.js or presentation.js change what they stage (4: field animation for dorm outfits)
 const MODBUILD_VERSION = 3; // bump when modbuild.js changes what it builds (3: an added pack's file name key too)
 
 const planOf = (d) => {
@@ -965,7 +965,7 @@ async function buildEditorProject(dir, log, blender, custom, row, title) {
 }
 
 /** Open a custom version's project in the editor window (on a fresh working copy). */
-async function openEditor(dir, log, blender, custom, meta) {
+async function openEditor(dir, log, blender, custom, meta, row) {
   const paths = editorPaths(dir, custom);
   const ready = `${custom.glb}.ready`;
   const name = `custom outfit ${custom.variant} #${custom.n}`;
@@ -994,6 +994,7 @@ async function openEditor(dir, log, blender, custom, meta) {
     '--character-id', String(meta.modelId), '--skin', String(meta.skin || ''), '--motions', paths.motions,
     '--base-revision', sha(fs.readFileSync(custom.blend)).slice(0, 16), '--store', 'reskinner', '--ready', ready,
   ];
+  if (row?.hasClothPhysics === false) args.push('--no-game-cloth-physics');
   // the window holds the custom version (customs\<outfit>\<n>.lock, its process) until it ends
   sessions.set(custom.glb, 'starting');
   let child = null;
@@ -1157,13 +1158,16 @@ const calls = {
     const opened = (r, text) => (r.slow ? 'Blender is still opening the outfit; it can take a while for large outfits. Save there (Ctrl+S) to update it.' : text);
     const existing = customOf(dir, outfit);
     if (existing) {
+      const meta = readMeta(existing);
+      // A saved Blender project can still open if the game's catalog is unavailable.
+      const catalog = meta && fs.existsSync(existing.blend) ? await catalogOf(dir, log).catch(() => null) : null;
       if (!fs.existsSync(existing.glb)) throw new Error('This custom outfit was deleted.');
       if (isOpen(existing)) {
         return { outfit, open: true, message: `Custom ${shownNumber(existing)} is already open in Blender. Save there (Ctrl+S); close that Blender before opening it again.` };
       }
-      const meta = readMeta(existing);
       if (meta && fs.existsSync(existing.blend)) {
-        const r = await openEditor(dir, log, blender, existing, meta);
+        const row = catalog?.appearances.find((r) => r.variant === existing.variant);
+        const r = await openEditor(dir, log, blender, existing, meta, row);
         return { outfit, blender: blender.version, message: opened(r, `Opened in the editor (Blender ${blender.version}). Save edit (Ctrl+S) updates this custom outfit.`) };
       }
       // a custom version made before the editor: its plain Blender scene
@@ -1201,7 +1205,7 @@ const calls = {
       }
       sessions.delete(custom.glb);
       opening.delete(custom.glb); // prepared: a custom version even if the window does not open
-      const r = await openEditor(dir, log, blender, custom, meta);
+      const r = await openEditor(dir, log, blender, custom, meta, row);
       return { outfit: `e:${variant}#${n}`, blender: blender.version, message: opened(r, `Custom ${shownNumber(custom)} made and opened in the editor (Blender ${blender.version}). Save edit (Ctrl+S) updates it.`) };
     } finally {
       creating.delete(variant);
