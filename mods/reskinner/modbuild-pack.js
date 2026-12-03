@@ -312,6 +312,19 @@ function stageClones(A, clones, outDir) {
     plan.stringAppends.push({ id, text: clone.alias, hash: String(nativeHash(clone.alias.toLowerCase())) });
     put(A.files.cachePath(A.gameDir, 'default_package', key.name), null, blob);
   }
+  // The part loader's LOD query composes "Character/Part/ast_<part>_<lod>.asset" and looks
+  // the exact-case string up in VString (the stock pool lists every part name and these
+  // relative paths, hashed as written). Register them for the cloned parts, or no LOD is
+  // found and the part never renders.
+  for (const clone of clones) {
+    const m2 = /^Assets\/ResourcesAssets\/(Character\/Part\/ast_(.+)_extra\.asset)$/.exec(clone.alias);
+    if (!m2) continue;
+    for (const text of [m2[2], m2[1]]) {
+      if (plan.stringAppends.some(s => s.text === text)) continue;
+      plan.stringAppends.push({ id: A.stringCount + plan.stringAppends.length, text, hash: String(nativeHash(text)) });
+    }
+  }
+  if (plan.stringAppends.some((s, i) => s.id !== A.stringCount + i)) throw new Error('Field clone strings are out of order.');
   put(A.manifestFile, m.buf, manifest.append(m, suffixes));
   fs.writeFileSync(path.join(folder, 'plan.json'), JSON.stringify(plan, null, 2), { flag: 'wx' });
 }

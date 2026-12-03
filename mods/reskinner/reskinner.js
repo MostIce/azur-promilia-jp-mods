@@ -190,7 +190,7 @@ async function prepare({ settings, dir, log, progress = () => {} }) {
   return result(stage.dir, [stage.field, ...custom].filter(Boolean));
 }
 
-const STAGE_VERSION = 8; // field clone levels and serialized validation
+const STAGE_VERSION = 9; // 9: field clone parts register their LOD lookup strings
 const MODBUILD_VERSION = 4; // bump when modbuild.js changes what it builds
 
 const planOf = (d) => {
