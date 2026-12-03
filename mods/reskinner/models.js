@@ -783,4 +783,4 @@ function crcTable(buf) {
   return (c ^ -1) >>> 0;
 }
 
-module.exports = { exportGlb, collect, vertexData, euler, crc32 };
+module.exports = { exportGlb, collect, vertexData, euler, trs, crc32 };

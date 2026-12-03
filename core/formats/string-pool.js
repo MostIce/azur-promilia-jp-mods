@@ -67,22 +67,76 @@ function find(buf, info, text) {
 }
 
 /**
- * A new decrypted pool with `replacements` (Map id -> string) applied.
- * Identical replacement strings are stored once.
+ * A new decrypted pool with replacements and an ordered suffix of { text, hash? }.
+ * The suffix is addressable by ID. Supply a native unsigned 64-bit hash (decimal
+ * string) for entries that also need the pool's reverse lookup. The pool's hash
+ * algorithm is game-specific, so the writer never substitutes a guessed hash.
  */
-function patch(buf, info, replacements) {
+function patch(buf, info, replacements, appended = []) {
+  const buckets = new Map();
+  const bucketCount = buf.readUInt32LE(BODY_START + 16);
+  const index = buf.readUInt32LE(BODY_START + 8);
+  let hashExtra = 0;
+  appended.forEach(({ hash }, i) => {
+    if (hash === undefined) return;
+    if (!/^[0-9]{1,20}$/.test(hash) || BigInt(hash) >= 1n << 64n || !bucketCount) throw new Error('Invalid string hash.');
+    const key = BigInt(hash);
+    const bucket = Number(key % BigInt(bucketCount));
+    if (!buckets.has(bucket)) {
+      const at = buf.readUInt32LE(index + 4 * bucket);
+      const size = at ? buf.readUInt32LE(at) : 0;
+      if (at && (at < index + 4 * bucketCount || at + 4 + size * 12 > info.header)) throw new Error('Invalid string hash bucket.');
+      const entries = at ? buf.subarray(at + 4, at + 4 + size * 12) : Buffer.alloc(0);
+      buckets.set(bucket, { entries, added: [] });
+      hashExtra += 4 + entries.length;
+    }
+    const { entries, added } = buckets.get(bucket);
+    for (let j = 0; j < entries.length; j += 12) {
+      if (entries.readBigUInt64LE(j) === key) throw new Error('Duplicate string hash.');
+    }
+    if (added.some((e) => e.key === key)) throw new Error('Duplicate string hash.');
+    added.push({ key, id: info.count + i });
+    hashExtra += 12;
+  });
   const unique = new Map();
   let extra = 0;
-  for (const text of replacements.values()) {
+  for (const text of [...replacements.values(), ...appended.map((entry) => entry.text)]) {
     if (!unique.has(text)) {
       const b = Buffer.from(text, 'utf8');
       unique.set(text, { b, at: 0 });
       extra += 4 + b.length;
     }
   }
-  const out = Buffer.alloc(buf.length + extra);
-  buf.copy(out, 0);
-  let at = buf.length;
+  const indexExtra = 4 * appended.length;
+  const out = Buffer.alloc(buf.length + hashExtra + indexExtra + extra);
+  const offsets = info.offsets + hashExtra;
+  const textShift = hashExtra + indexExtra;
+  buf.copy(out, 0, 0, info.header);
+  buf.copy(out, info.header + hashExtra, info.header, info.strings);
+  buf.copy(out, info.strings + textShift, info.strings);
+  if (textShift) {
+    out.writeUInt32LE(info.header - BODY_START + hashExtra, BODY_START);
+    const indexed = appended.filter(entry => entry.hash !== undefined).length;
+    out.writeUInt32LE(buf.readUInt32LE(BODY_START + 20) + indexed, BODY_START + 20);
+    out.writeUInt32LE(info.header + hashExtra, info.header + hashExtra + 4);
+    out.writeUInt32LE(offsets, info.header + hashExtra + 8);
+    out.writeUInt32LE(info.strings + textShift, info.header + hashExtra + 12);
+    out.writeUInt32LE(info.count + appended.length, info.header + hashExtra + 16);
+    for (let id = 0; id < info.count; id++) out.writeUInt32LE(offsetOf(buf, info, id) + textShift, offsets + 4 * id);
+  }
+  let cursor = info.header;
+  for (const [bucket, { entries, added }] of buckets) {
+    out.writeUInt32LE(cursor, index + 4 * bucket);
+    out.writeUInt32LE(entries.length / 12 + added.length, cursor);
+    entries.copy(out, cursor + 4);
+    cursor += 4 + entries.length;
+    for (const { key, id } of added) {
+      out.writeBigUInt64LE(key, cursor);
+      out.writeUInt32LE(id, cursor + 8);
+      cursor += 12;
+    }
+  }
+  let at = buf.length + textShift;
   for (const entry of unique.values()) {
     entry.at = at;
     out.writeInt32LE(entry.b.length, at);
@@ -91,9 +145,10 @@ function patch(buf, info, replacements) {
   }
   for (const [id, text] of replacements) {
     if (id <= 0 || id >= info.count) throw new Error(`String ID ${id} is out of range.`);
-    out.writeUInt32LE(unique.get(text).at, info.offsets + 4 * id);
+    out.writeUInt32LE(unique.get(text).at, offsets + 4 * id);
   }
-  out.writeUInt32LE(info.total + extra, info.header);
+  appended.forEach(({ text }, i) => out.writeUInt32LE(unique.get(text).at, offsets + 4 * (info.count + i)));
+  out.writeUInt32LE(info.total + indexExtra + extra, info.header + hashExtra);
   return out;
 }
 

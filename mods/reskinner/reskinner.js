@@ -128,10 +128,22 @@ async function prepare({ settings, dir, log, progress = () => {} }) {
   if (!priming && (list.length || fs.existsSync(path.join(own, USED)))) prime(dir, log);
   if (!list.length) return {};
   const customDirs = customExports(dir, list); // the saved custom outfits the reskins show
+  const catalog = await catalogOf(dir, log);
+  const rows = labelled(dir, catalog).appearances;
+  const fieldOutfits = new Map();
+  const exportsByVariant = new Map(customDirs.map(d => [path.basename(path.dirname(path.dirname(d))), d]));
+  for (const { character, outfit } of list) {
+    const variant = outfit.slice(2).split('#')[0];
+    const target = rows.find(row => row.variant === variant);
+    if (variant !== character && target?.kind === 'dorm-special') fieldOutfits.set(variant, exportsByVariant.get(variant));
+  }
+  const regular = customDirs.filter(d => !fieldOutfits.has(path.basename(path.dirname(path.dirname(d)))));
   const out = path.join(own, 'stage');
+  const fieldStage = path.join(own, 'stage-field');
   const lastFile = path.join(own, 'last-stage.json');
   const game = gameKey(modDir, gameDir);
-  const key = JSON.stringify([list.map((r) => [r.character, r.outfit]), game, CATALOG_VERSION, STAGE_VERSION]);
+  const fieldKey = [...fieldOutfits].map(([variant, dir]) => [variant, dir && folderDigest(dir)]);
+  const key = JSON.stringify([list.map((r) => [r.character, r.outfit]), game, CATALOG_VERSION, STAGE_VERSION, MODBUILD_VERSION, fieldKey]);
   const result = (stage, custom) => {
     const dirs = [stage, ...custom].filter(Boolean);
     return dirs.length ? { inputs: { stage, custom }, fingerprint: sha(JSON.stringify(dirs.map(planOf))) } : {};
@@ -140,14 +152,18 @@ async function prepare({ settings, dir, log, progress = () => {} }) {
   let stage = null;
   try {
     const last = JSON.parse(fs.readFileSync(lastFile, 'utf8'));
-    if (last.key === key && (last.plan ? planOf(out) === last.plan : true)) stage = { dir: last.plan ? out : null };
+    if (last.key === key && (!last.plan || planOf(out) === last.plan) &&
+        (!fieldOutfits.size || (last.fieldPlan && planOf(fieldStage) === last.fieldPlan && stageComplete(fieldStage)))) {
+      stage = { dir: last.plan ? out : null, field: fieldOutfits.size ? fieldStage : null };
+    }
   } catch {}
   if (!stage) {
     progress('preparing the reskins', 0);
-    const catalog = await catalogOf(dir, log);
-    const r = await work(dir, 'stage', { reskins: list, rows: labelled(dir, catalog).appearances, out }, log);
-    stage = { dir: r.stage ? out : null };
-    fs.writeFileSync(lastFile, JSON.stringify({ key, plan: stage.dir && planOf(out) }));
+    const started = Date.now();
+    const r = await work(dir, 'stage', { reskins: list, rows, out, fieldStage, fieldOutfits: [...fieldOutfits] }, log);
+    stage = { dir: r.stage ? out : null, field: r.fieldStage };
+    fs.writeFileSync(lastFile, JSON.stringify({ key, plan: stage.dir && planOf(out), fieldPlan: stage.field && planOf(fieldStage) }));
+    if (stage.field) log(`Reskinner: built ${[...fieldOutfits.keys()].join(' + ')} into the game files in ${((Date.now() - started) / 1000).toFixed(1)} s.`);
     log(`Reskinner: ${list.length} reskin${list.length > 1 ? 's' : ''} staged (${r.changed} unit table cells; menus, icons and weapon: ${r.cells || 0} outfit cells, ${r.strings || 0} paths).`);
     for (const note of r.notes || []) log(`Reskinner: ${note}`);
   }
@@ -157,12 +173,12 @@ async function prepare({ settings, dir, log, progress = () => {} }) {
     const c = customOf(dir, r.outfit);
     if (c) names.set(path.join(c.dir, 'mods', String(c.n)), r.to);
   }
-  const custom = customDirs.length ? await customStages(dir, customDirs, game, log, { progress, names }) : [];
-  return result(stage.dir, custom);
+  const custom = regular.length ? await customStages(dir, regular, game, log, { progress, names }) : [];
+  return result(stage.dir, [stage.field, ...custom].filter(Boolean));
 }
 
-const STAGE_VERSION = 4; // bump when build.js or presentation.js change what they stage (4: field animation for dorm outfits)
-const MODBUILD_VERSION = 3; // bump when modbuild.js changes what it builds (3: an added pack's file name key too)
+const STAGE_VERSION = 5; // bump when build.js or presentation.js change what they stage
+const MODBUILD_VERSION = 4; // bump when modbuild.js changes what it builds
 
 const planOf = (d) => {
   try {
@@ -171,6 +187,17 @@ const planOf = (d) => {
     return null;
   }
 };
+
+// The core verifies content hashes before Apply. Also rebuild a cache entry whose files
+// were removed or truncated, even when its plan is still present.
+function stageComplete(dir) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8')).files
+      .every(f => fs.statSync(path.join(dir, f.path)).size === f.bytes);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The custom outfits' game files, one build per outfit (data\reskinner\custom-builds\<key>), so
@@ -182,14 +209,6 @@ async function customStages(dir, exportDirs, game, log, { progress = () => {}, n
   const { own } = where(dir);
   const root = path.join(own, 'custom-builds');
   fs.rmSync(path.join(own, 'stage-custom'), { recursive: true, force: true }); // the single build of 0.3.0 candidates
-  // a cached build's files are all there, at the sizes its plan records (the core checks their hashes)
-  const complete = (d) => {
-    try {
-      return JSON.parse(fs.readFileSync(path.join(d, 'plan.json'), 'utf8')).files.every((f) => fs.statSync(path.join(d, f.path)).size === f.bytes);
-    } catch {
-      return false;
-    }
-  };
   const keyOf = (dirs) => sha(JSON.stringify([dirs.map((d) => [path.basename(path.dirname(path.dirname(d))), folderDigest(d)]), game, MODBUILD_VERSION])).slice(0, 24);
   const packsOf = (d) => {
     try {
@@ -205,7 +224,7 @@ async function customStages(dir, exportDirs, game, log, { progress = () => {}, n
     const done = path.join(out, 'built.json');
     try {
       const b = JSON.parse(fs.readFileSync(done, 'utf8'));
-      if (!b.stage || (planOf(b.stage) === b.plan && complete(b.stage))) {
+      if (!b.stage || (planOf(b.stage) === b.plan && stageComplete(b.stage))) {
         fs.utimesSync(done, new Date(), new Date()); // used now
         return b.stage;
       }
@@ -246,7 +265,7 @@ async function customStages(dir, exportDirs, game, log, { progress = () => {}, n
     const parts = members.map((i) => [singles[i], planOf(singles[i])]);
     try {
       const b = JSON.parse(fs.readFileSync(done, 'utf8'));
-      if (JSON.stringify(b.parts) === JSON.stringify(parts) && (!b.stage || (planOf(b.stage) === b.plan && complete(b.stage)))) {
+      if (JSON.stringify(b.parts) === JSON.stringify(parts) && (!b.stage || (planOf(b.stage) === b.plan && stageComplete(b.stage)))) {
         fs.utimesSync(done, new Date(), new Date());
         return b.stage;
       }
@@ -994,7 +1013,8 @@ async function openEditor(dir, log, blender, custom, meta, row) {
     '--character-id', String(meta.modelId), '--skin', String(meta.skin || ''), '--motions', paths.motions,
     '--base-revision', sha(fs.readFileSync(custom.blend)).slice(0, 16), '--store', 'reskinner', '--ready', ready,
   ];
-  if (row?.hasClothPhysics === false) args.push('--no-game-cloth-physics');
+  if (row?.hasClothPhysics === false && !(row.kind === 'dorm-special' &&
+      require('./build').fieldDefault((await catalogOf(dir, log)).appearances, row))) args.push('--no-game-cloth-physics');
   // the window holds the custom version (customs\<outfit>\<n>.lock, its process) until it ends
   sessions.set(custom.glb, 'starting');
   let child = null;

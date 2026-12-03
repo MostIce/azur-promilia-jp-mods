@@ -22,7 +22,10 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
  * Stage the reskins into `outDir`. reskins: [{ character, outfit }] (appearance ids, outfit 'v:<id>');
  * rows: the catalog's appearances. Returns { stage, changed } (stage null when nothing changes).
  */
-function stage(A, { reskins, rows, outDir }) {
+const fieldDefault = (rows, target) => rows.find(row =>
+  row.kind === 'default' && row.id === target.id && row.targets.includes(target.variant));
+
+function stage(A, { reskins, rows, outDir, clonePaths = new Map() }) {
   const byVariant = new Map(rows.map((r) => [r.variant, r]));
   const T = A.tables();
   const t = T.layout('unit');
@@ -39,7 +42,7 @@ function stage(A, { reskins, rows, outDir }) {
   const data = Buffer.from(original);
   const touched = new Map();
   let changed = 0;
-  const donorsUsed = new Map();
+  const modelStrings = new Map();
   const pairs = []; // for presentation.js: icons, character screen, cosmetics, weapon
   const unitId = (i) => t.rows[i][col.get('id')];
   const firstUnit = (indices) => indices.reduce((a, b) => (unitId(b) < unitId(a) ? b : a));
@@ -49,7 +52,7 @@ function stage(A, { reskins, rows, outDir }) {
   const configOf = (i) => col.has('animatorConfig') ? A.text(t.rows[i][col.get('animatorConfig')]) : '';
   const fieldAnimation = (target, donor) => {
     if (target.kind !== 'dorm-special') return donor;
-    const field = rows.find((row) => row.kind === 'default' && row.id === target.id && row.targets.includes(target.variant));
+    const field = fieldDefault(rows, target);
     const candidates = field ? unitsUsing(field.prefab) : [];
     if (!candidates.length || new Set(candidates.map((i) => snapshot(i, animationFields))).size !== 1) return donor;
     const reference = firstUnit(candidates);
@@ -76,7 +79,15 @@ function stage(A, { reskins, rows, outDir }) {
     const donor = firstUnit(donors);
     // Dorm-only state lists can omit locomotion, combat and the character-screen setup.
     const animation = fieldAnimation(target, donor);
-    donorsUsed.set(target.variant, true);
+    const clonePath = clonePaths.get(target.variant);
+    if (clonePath && animation === donor) throw new Error('No field animation setup for ' + target.variant);
+    let modelCell;
+    if (clonePath) {
+      const paths = models[donor].map(model => model === relative(target.prefab) ? relative(clonePath) : model).join(',');
+      if (!modelStrings.has(paths)) modelStrings.set(paths, A.stringCount + modelStrings.size);
+      modelCell = Buffer.alloc(4);
+      modelCell.writeUInt32LE(modelStrings.get(paths));
+    }
     const animatorConfig = configOf(animation);
     pairs.push({ source, target, animatorConfig, sourceUnits: new Set(sources.map(unitId)), donorUnits: new Set(donors.map(unitId)) });
     for (const s of sources) {
@@ -85,7 +96,7 @@ function stage(A, { reskins, rows, outDir }) {
         const n = SIZE[t.types[c]];
         const at = cell(s, f);
         const from = cell(animationFields.includes(f) ? animation : donor, f);
-        const value = original.subarray(from, from + n);
+        const value = f === 'model' && modelCell ? modelCell : original.subarray(from, from + n);
         if (touched.has(at) && !touched.get(at).equals(value)) throw new Error(`Two reskins change the same unit row (${source.label}).`);
         touched.set(at, Buffer.from(value));
         value.copy(data, at);
@@ -124,6 +135,8 @@ function stage(A, { reskins, rows, outDir }) {
   const manifestNew = manifest.withBundle(m, bundles[0].id, { size: packed.length, crc, offset: 0 }, packed.length, crc);
 
   const plan = { files: [], strings };
+  // The mmap table embeds these IDs, so Apply must allocate them at the staged offsets.
+  if (modelStrings.size) plan.stringAppends = [...modelStrings].map(([text, id]) => ({ id, text, fixed: true }));
   const put = (file, before, after) => {
     const rel = path.relative(A.gameDir, file).split(path.sep).join('/');
     const to = path.join(outDir, ...rel.split('/'));
@@ -137,4 +150,4 @@ function stage(A, { reskins, rows, outDir }) {
   return { stage: outDir, changed, cells: shown.cells, strings: strings.length, notes: shown.notes };
 }
 
-module.exports = { stage, UNIT_FIELDS };
+module.exports = { stage, UNIT_FIELDS, fieldDefault };

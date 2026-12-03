@@ -1,4 +1,5 @@
 'use strict';
+const assert = require('assert/strict');
 // A copy of the core's formats/serialized-file.js with additions for the outfit builder (modbuild.js):
 // objects(buf, true) and withStudioObjects(). The mod keeps its own copy so it works with the installed core.
 // Unity SerializedFiles (version 22, embedded type trees), as stored inside the game's bundles.
@@ -311,4 +312,72 @@ function withStudioObjects(buf, changed, added = []) {
   return Buffer.concat([head, ...payload], dataAt + offset);
 }
 
-module.exports = { SHARED, objects, read, write, withObjects, withStudioObjects };
+// Append objects with self-contained type trees from another SerializedFile.
+// Script indices are rebased into the receiving file's script table.
+function metadata(buf){
+ const list=objects(buf, true), countAt=buf.indexOf(0,48)+6;
+ let offset=countAt+4;
+ const types=list.types.map(t=>{
+   const start=offset, dep=buf.readUInt32LE(t.sa+t.strings),end=t.sa+t.strings+4+dep*4;
+   offset=end;return {start,end,script:buf.readInt16LE(start+5),dep};
+ });
+ assert.equal(offset,list.countAt);
+ const st=list.tableEnd,n=buf.readInt32LE(st), scripts=[];
+ let p=st+4;
+ for(let i=0;i<n;i++){const file=buf.readInt32LE(p);p=(p+7)&~3;const id=String(buf.readBigInt64LE(p));p+=8;scripts.push([file,id]);}
+ return {list,countAt,types,scripts,eat:p};
+}
+function withForeignObjects(main, changes, added){
+ const m=metadata(main), scripts=m.scripts.slice(), types=[], imported=new Map();
+ const records=m.list.map(o=>({id:o.pathId,cls:main.readInt32LE(o.entry+20),data:changes.get(o.pathId)||main.subarray(o.at,o.at+o.size)}));
+ for(const x of added){
+   const key=x.from.b.id+':'+x.from.b.main.readInt32LE(x.from.obj.entry+20);
+   const raw=x.from.b.main;
+   let cls=imported.get(key);
+   if(cls===undefined){
+     const f=metadata(raw), idx=raw.readInt32LE(x.from.obj.entry+20), t=f.types[idx];
+     const type=Buffer.from(raw.subarray(t.start,t.end));
+     assert.equal(t.dep,0,'new type with foreign dependencies');
+     if(t.script>=0){
+       const script=f.scripts[t.script];
+       assert.deepEqual(script,[x.value.m_Script.m_FileID,x.value.m_Script.m_PathID]);
+       let i=scripts.findIndex(s=>s[0]===script[0]&&s[1]===script[1]);
+       if(i<0){scripts.push(script);i=scripts.length-1;}
+       type.writeInt16LE(i,5);
+     }
+     cls=m.list.types.length+types.length;
+     imported.set(key,cls);
+     types.push(type);
+   }
+   records.push({id:x.id,cls,data:write(x.from.obj.root, x.value)});
+ }
+ records.sort((a,b)=>BigInt(a.id)<BigInt(b.id)?-1:1);
+ const prefix=Buffer.concat([main.subarray(0,m.list.countAt),...types]);
+ prefix.writeInt32LE(m.list.types.length+types.length,m.countAt);
+ const tableAt=(prefix.length+4+3)&~3, tableEnd=tableAt+records.length*24;
+ const scriptData=Buffer.alloc(4+12*scripts.length);
+ scriptData.writeInt32LE(scripts.length);
+ scripts.forEach(([f,h],i)=>{scriptData.writeInt32LE(f,4+12*i);scriptData.writeBigInt64LE(BigInt(h),8+12*i);});
+ const suffix=main.subarray(m.eat,48+main.readUInt32BE(20));
+ const end=tableEnd+scriptData.length+suffix.length;
+ const dataAt=(end+15)&~15, head=Buffer.alloc(dataAt);
+ prefix.copy(head);head.writeInt32LE(records.length,prefix.length);
+ scriptData.copy(head,tableEnd);suffix.copy(head,tableEnd+scriptData.length);
+ let pos=0;
+ const payload=[];
+ records.forEach((o,i)=>{
+   const p=tableAt+i*24;
+   head.writeBigInt64LE(BigInt(o.id),p);
+   head.writeBigUInt64LE(BigInt(pos),p+8);
+   head.writeUInt32LE(o.data.length,p+16);
+   head.writeInt32LE(o.cls,p+20);
+   payload.push(o.data);
+   const n=(8-o.data.length%8)%8;
+   if(n)payload.push(Buffer.alloc(n));
+   pos+=o.data.length+n;
+ });
+ head.writeUInt32BE(end-48,20);head.writeBigUInt64BE(BigInt(dataAt+pos),24);head.writeBigUInt64BE(BigInt(dataAt),32);
+ return Buffer.concat([head,...payload]);
+}
+
+module.exports = { SHARED, objects, read, write, withObjects, withStudioObjects, withForeignObjects };

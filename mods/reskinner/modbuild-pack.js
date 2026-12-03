@@ -39,15 +39,7 @@ function addedName(name, taken, exists) {
   }
 }
 
-function stage(A, changed, outDir, report) {
-  const unity = A.core('formats/unitycn-bundle');
-  const { m, manifest } = A;
-  const packs = new Map();
-  for (const [id, edits] of changed) {
-    const record = manifest.bundle(m, id);
-    if (!packs.has(record.pack)) packs.set(record.pack, []);
-    packs.get(record.pack).push({ ...record, edits });
-  }
+function stageOutput(A, outDir) {
   if (!outDir) throw new Error('A build output directory is required.');
   outDir = path.resolve(outDir);
 
@@ -88,6 +80,19 @@ function stage(A, changed, outDir, report) {
     plan.files.push({ path: rel.split(path.sep).join('/'), sha256_original: before ? digest('sha256', before) : null,
       sha256_new: digest('sha256', after), bytes: after.length, ...(before ? {} : { added: true }), ...extra });
   }
+  return { outDir, plan, put };
+}
+
+function stage(A, changed, outDir, report) {
+  const unity = A.core('formats/unitycn-bundle');
+  const { m, manifest } = A;
+  const packs = new Map();
+  for (const [id, edits] of changed) {
+    const record = manifest.bundle(m, id);
+    if (!packs.has(record.pack)) packs.set(record.pack, []);
+    packs.get(record.pack).push({ ...record, edits });
+  }
+  const { outDir: folder, plan, put } = stageOutput(A, outDir);
   const updated = packs.size ? Buffer.from(m.buf) : m.buf;
   const taken = new Set(manifest.packs(m).map((x) => x.name));
   for (const [index, rows] of packs) {
@@ -153,7 +158,78 @@ function stage(A, changed, outDir, report) {
     // and the one in the game folder belongs to the last build)
     put(hash, Buffer.from(digest('md5', m.buf)), Buffer.from(digest('md5', updated)));
   }
-  fs.writeFileSync(path.join(outDir, 'plan.json'), JSON.stringify(plan, null, 2), { flag: 'wx' });
+  fs.writeFileSync(path.join(folder, 'plan.json'), JSON.stringify(plan, null, 2), { flag: 'wx' });
 }
 
-module.exports = { stage };
+// Each clone owns its bundle and pack. Original dependency spans remain valid because the
+// clone keeps the original external CAB references and attaches its new components locally.
+function stageClones(A, clones, outDir) {
+  const { outDir: folder, plan, put } = stageOutput(A, outDir);
+  const { m, manifest } = A;
+  const unity = A.core('formats/unitycn-bundle');
+  const suffixes = { assets: [], bundles: [], keys: [], packs: [] };
+  plan.stringAppends = [];
+  const wanted = new Set(clones.map(c => c.original));
+  const originals = new Map();
+  for (let i = 0; i < m.assets.count && originals.size < wanted.size; i++) {
+    const record = manifest.record(m, 'assets', i);
+    const address = A.text(record.readUInt32LE(4));
+    if (wanted.has(address)) originals.set(address, record);
+  }
+  const taken = new Set(manifest.packs(m).map(p => p.name));
+  for (const [i, clone] of clones.entries()) {
+    const record = originals.get(clone.original);
+    if (!record) throw new Error('No manifest entry for ' + clone.original);
+    const sourceId = record.readUInt32LE();
+    const source = manifest.bundle(m, sourceId);
+    const pack = manifest.pack(m, source.pack);
+    const file = originalPack(A, pack.name);
+    const fd = fs.openSync(A.backupOf(file) || file, 'r');
+    const raw = Buffer.alloc(source.size);
+    try {
+      if (fs.readSync(fd, raw, 0, raw.length, source.offset) !== raw.length) throw new Error('Incomplete bundle in ' + file);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const parsed = unity.parse(raw);
+    const cipher = unity.makeCipher(parsed.cnBlob);
+    const payload = unity.payload(parsed, cipher);
+    const cab = digest('md5', clone.alias);
+    const main = parsed.nodes.find(n => !/\.res(S|ource)?$/i.test(n.path));
+    const nodes = parsed.nodes.map(n => ({ ...n,
+      path: n === main ? 'CAB-' + cab : n.path,
+      data: n === main ? clone.b.main : payload.subarray(n.offset, n.offset + n.size)
+    }));
+    const blob = unity.build(parsed, cipher, nodes, null, { fast: true });
+    const key = addedName(clone.alias, taken, name => fs.existsSync(path.join(
+      A.gameDir, 'AzurPromiliaJP_Data', 'StreamingAssets', '.res', 'default_package', name + '.r')));
+    const asset = Buffer.from(record);
+    const bundle = Buffer.from(manifest.record(m, 'bundles', sourceId));
+    const packRecord = Buffer.from(manifest.record(m, 'packs', source.pack));
+    const id = A.stringCount + i;
+    const bundleId = m.bundles.count + i;
+    asset.writeUInt32LE(bundleId, 0);
+    asset.writeUInt32LE(id, 4);
+    asset.writeUInt32LE(m.assets.count + i, 20);
+    const crc = crc32(blob);
+    bundle.writeBigInt64LE(BigInt(blob.length), 0);
+    bundle.writeUInt32LE(crc, 8);
+    bundle.writeUInt32LE(bundleId, 12);
+    bundle.writeUInt32LE(m.packs.count + i, 32);
+    bundle.writeBigInt64LE(0n, 36);
+    bundle.writeUInt32LE(bundleId, 48);
+    [...key.file, ...key.id].forEach((value, n) => packRecord.writeBigUInt64LE(value, n * 8));
+    packRecord.writeBigInt64LE(BigInt(blob.length), 32);
+    packRecord.writeUInt32LE(crc, 44);
+    suffixes.assets.push(asset);
+    suffixes.bundles.push(bundle);
+    suffixes.keys.push(Buffer.from(cab, 'hex'));
+    suffixes.packs.push(packRecord);
+    plan.stringAppends.push({ id, text: clone.alias });
+    put(A.files.cachePath(A.gameDir, 'default_package', key.name), null, blob);
+  }
+  put(A.manifestFile, m.buf, manifest.append(m, suffixes));
+  fs.writeFileSync(path.join(folder, 'plan.json'), JSON.stringify(plan, null, 2), { flag: 'wx' });
+}
+
+module.exports = { stage, stageClones };

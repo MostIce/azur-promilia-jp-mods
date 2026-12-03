@@ -212,7 +212,34 @@ if (workerData.job === 'previews') {
       result = { stage: null };
     }
   } else if (d.job === 'stage') {
-    result = require('./build').stage(A, { reskins: d.reskins, rows: d.rows, outDir: d.out });
+    const build = require('./build');
+    const clonePaths = new Map();
+    const clones = [];
+    const chosen = new Set();
+    for (const [variant, dir] of d.fieldOutfits) {
+      const target = d.rows.find(row => row.variant === variant);
+      const field = build.fieldDefault(d.rows, target);
+      if (!field) throw new Error('No compatible field rig for ' + target.label);
+      const changed = dir ? require('./modbuild').build(A, [dir], { objectsOnly: true, log }).changed : new Map();
+      const copy = require('./modbuild-height').fieldPose(A, target, field, changed, chosen, log);
+      require('./modbuild-physics').fieldPhysics(A, copy, target, field, dir, log);
+      clonePaths.set(variant, copy.prefab.alias);
+      clones.push(copy.prefab, ...copy.parts);
+    }
+    result = build.stage(A, { reskins: d.reskins, rows: d.rows, outDir: d.out, clonePaths });
+    if (clones.length) {
+      const staging = d.fieldStage + '.writing';
+      fs.rmSync(staging, { recursive: true, force: true });
+      try {
+        require('./modbuild-pack').stageClones(A, clones, staging);
+        fs.rmSync(d.fieldStage, { recursive: true, force: true });
+        fs.renameSync(staging, d.fieldStage);
+      } catch (error) {
+        fs.rmSync(staging, { recursive: true, force: true });
+        throw error;
+      }
+      result.fieldStage = d.fieldStage;
+    }
   } else {
     throw new Error(`Unknown job ${d.job}`);
   }

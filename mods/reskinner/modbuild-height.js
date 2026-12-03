@@ -362,10 +362,237 @@ function apply(builder) {
     if (factors.size) applyPrefabScales(builder, target, factors);
     if ('halfHeight' in builder.read(entity).data) builder.tree(entity).data.halfHeight = builder.read(entity).data.halfHeight * scale;
   }
-  if (factors.size) {
+  if (factors.size && !builder.isolated) {
     const count = animations(builder, (row.animation_ids || [cid]).filter((id) => !builder.skipAnimations.has(id)), rig.names, factors);
     builder.notes.push('Proportions retained in ' + count + ' character animation clips');
   }
 }
 
-module.exports = { apply, share };
+// Rebind field-only copies. Preserve world * bind for each skin slot in the
+// reference pose, and give the original twist helpers the field joint as parent.
+const assert = require('assert/strict');
+const sf = require('./serialized-file');
+const { euler, trs } = require('./models');
+const { motionClips } = require('./editor-data');
+const { xyz, matFrom, matTo } = require('./modbuild-math');
+
+const objAt = (b, id) => b.byId.get(String(id));
+const val = (b, o) => sf.read(b.main, o);
+const ptr = (id) => ({ m_FileID: 0, m_PathID: String(id) });
+const rot = (v) => { const q = [v.x, v.y, v.z, v.w]; const n = Math.hypot(...q); return q.map((x) => x / n); };
+const xform = (v) => trs(v.m_LocalPosition, rot(v.m_LocalRotation), v.m_LocalScale);
+const toQuat = (m) => {
+  const s = [0, 1, 2].map((i) => Math.hypot(m[i], m[i + 4], m[i + 8]));
+  const n = m.map((v, i) => i % 4 === 3 ? v : v / s[i % 4]);
+  const axis = [n[0], n[5], n[10]];
+  const w2 = (1 + axis[0] + axis[1] + axis[2]) / 4;
+  let q;
+  if (w2 > 1e-6) {
+    const w = Math.sqrt(w2);
+    q = [(n[9] - n[6]) / (4*w), (n[2] - n[8]) / (4*w), (n[4] - n[1]) / (4*w), w];
+  } else {
+    const i = axis.indexOf(Math.max(...axis)), j = (i + 1) % 3, k = (i + 2) % 3;
+    const a = Math.sqrt((1 + axis[i] - axis[j] - axis[k]) / 4);
+    q = []; q[i] = a; q[j] = (n[4*i+j] + n[4*j+i]) / (4*a);
+    q[k] = (n[4*i+k] + n[4*k+i]) / (4*a); q[3] = (n[4*k+j]-n[4*j+k]) / (4*a);
+  }
+  return { m_LocalPosition: asVec(xyz(m)), m_LocalRotation: { ...asVec(q), w: q[3] }, m_LocalScale: asVec(s) };
+};
+function unityEuler(t) {
+  const m = trs(asVec([0, 0, 0]), rot(t.m_LocalRotation), asVec([1, 1, 1]));
+  const x = Math.asin(Math.max(-1, Math.min(1, -m[6])));
+  const [y, z] = Math.abs(Math.cos(x)) > 0.001 ? [Math.atan2(m[2], m[10]), Math.atan2(m[4], m[5])] : [Math.atan2(-m[8], m[0]), 0];
+  const angles = [x, y, z].map((a) => a * 180 / Math.PI);
+  const q = euler(...angles), dot = q.reduce((sum, v, i) => sum + v * rot(t.m_LocalRotation)[i], 0);
+  assert.ok(Math.abs(Math.abs(dot) - 1) < 2e-5, 'Euler conversion '+JSON.stringify([m,rot(t.m_LocalRotation),angles,dot]));
+  return asVec(angles);
+}
+function assetBundle(b) {
+  return b.objects.find((o) => o.cls === 142);
+}
+function rig(b) {
+  const entity = b.objects.find((o) => o.cls === 114 && o.root.children.some((k) => k.name === 'data' && k.children.some((a) => a.name === 'bone')));
+  const t = val(b, entity), byHash = new Map();
+  for (const entry of t.data.bone.boneMap.m_entries) {
+    const obj = objAt(b, entry.transform.m_PathID), local = val(b, obj);
+    const goObj = objAt(b, local.m_GameObject.m_PathID), go = val(b, goObj);
+    byHash.set(entry.nameHash, { entry, obj, local, goObj, go });
+  }
+  function name(h) {
+    const r = byHash.get(h);
+    return r.entry.parentHash && byHash.has(r.entry.parentHash) ? name(r.entry.parentHash) + '/' + r.go.m_Name : r.go.m_Name;
+  }
+  const byPath = new Map([...byHash.keys()].map((h) => [name(h), byHash.get(h)]));
+  return { entity, t, byPath, byHash, name };
+}
+function worlds(r) {
+  const out = new Map();
+  function visit(h) {
+    if (!out.has(h)) {
+      const b = r.byHash.get(h);
+      const local = xform(b.local);
+      const p = b.entry.parentHash;
+      out.set(h, r.byHash.has(p) ? mul(visit(p), local) : local);
+    }
+    return out.get(h);
+  }
+  for (const h of r.byHash.keys()) visit(h);
+  return out;
+}
+function rename(b, original, alias, changes) {
+  const o = assetBundle(b), value = val(b, o);
+  const row = value.m_Container.find((r) => r.first.toLowerCase() === original.toLowerCase());
+  assert.ok(row, original);
+  row.first = alias.toLowerCase();
+  changes.set(o.pathId, sf.write(o.root, value));
+}
+function clippedPaths(A, row) {
+  const keys = new Set();
+  const [,, body, modelId] = row.variant.split('_');
+  for (const clip of motionClips(A, { modelId, heroId: row.id, body })) {
+    const b = A.at(clip), obj = b.objects.find((o) => o.cls === 74);
+    assert.ok(obj);
+    for (const c of val(b, obj).m_ClipBindingConstant.genericBindings) if (c.typeID === 4) keys.add(c.path);
+  }
+  return keys;
+}
+function rebuilt(b, main) {
+  const objects = sf.objects(main);
+  return { ...b, main, objects, byId: new Map(objects.map((o) => [o.pathId, o])) };
+}
+
+function fieldPose(A, target, field, changedObjects, chosen, log) {
+  const get = (asset) => {
+    const original = A.at(asset);
+    const patch = changedObjects.get(original.id);
+    return patch ? rebuilt(original, sf.withStudioObjects(original.main, patch.objects, patch.added)) : original;
+  };
+  const b = get(target.prefab);
+  const fieldRig = rig(A.at(field.prefab));
+  const native = rig(b), proposed = rig(b), nativeWorld = worlds(native);
+  const changed = new Map(), added = [], keys = clippedPaths(A, field);
+  const selected = [...fieldRig.byPath].filter(([p]) => keys.has(hash(p)));
+  if (!selected.length) throw new Error('No transform bindings found for ' + field.variant);
+  const used = new Set(b.objects.map((o) => o.pathId));
+  const createId = () => {
+    let id = -1n;
+    while (used.has(String(id))) id--;
+    used.add(String(id));
+    return String(id);
+  };
+  const update = (o,v) => changed.set(o.pathId,A.sf.write(o.root,v));
+  const enlisted = [];
+  for (const [p, entry] of selected) {
+    const exact = proposed.byPath.get(p);
+    if (exact) {
+      for (const k of ['m_LocalPosition','m_LocalRotation']) exact.local[k] = entry.local[k];
+      update(exact.obj, exact.local);
+      continue;
+    }
+    const parentPath = p.slice(0, p.lastIndexOf('/')), parent = proposed.byPath.get(parentPath);
+    assert.ok(parent, 'No safe parent for animated path '+p);
+    assert.ok(!proposed.byHash.has(entry.entry.nameHash), 'Name is already bound elsewhere '+p);
+    const trId = createId(), goId = createId(), m = JSON.parse(JSON.stringify(entry.local)), go = JSON.parse(JSON.stringify(entry.go));
+    m.m_GameObject = ptr(goId);
+    m.m_Father = ptr(parent.obj.pathId);
+    m.m_Children = [];
+    go.m_Component = [{ component: ptr(trId) }];
+    const newEntry = { ...entry.entry, transform: ptr(trId) };
+    const currentBone = { entry: newEntry, obj: { ...parent.obj, pathId: trId }, local: m, goObj: { ...parent.goObj, pathId: goId }, go };
+    proposed.byHash.set(newEntry.nameHash, currentBone);
+    proposed.byPath.set(p, currentBone);
+    proposed.t.data.bone.boneMap.m_entries.push(newEntry);
+    parent.local.m_Children.push(ptr(trId));
+    const helpers = /Twist$/.test(go.m_Name) ? [...proposed.byHash.values()].filter(child =>
+      child.entry.parentHash === parent.entry.nameHash && child.go.m_Name.startsWith(go.m_Name) &&
+      /^[0-9]{2}$/.test(child.go.m_Name.slice(go.m_Name.length))) : [];
+    for (const child of helpers) {
+      const local = toQuat(mul(inverse(xform(m)), xform(child.local)));
+      Object.assign(child.local,local,{m_Father:ptr(trId)});
+      child.entry.parentHash = newEntry.nameHash;
+      parent.local.m_Children = parent.local.m_Children.filter(a=>a.m_PathID!==child.obj.pathId);
+      m.m_Children.push(ptr(child.obj.pathId));
+      update(child.obj,child.local);
+    }
+    update(parent.obj,parent.local);
+    added.push({templatePathId:parent.obj.pathId,pathId:trId,data:A.sf.write(parent.obj.root,m)});
+    added.push({templatePathId:parent.goObj.pathId,pathId:goId,data:A.sf.write(parent.goObj.root,go)});
+    enlisted.push([go.m_Name,helpers.length]);
+  }
+  const newWorld = worlds(proposed);
+  const alias = target.prefab.replace(/\.prefab$/, '_apfield.prefab');
+
+  // The part loader derives addresses from partName and a detail suffix. Allocate
+  // unused names in the game's numeric format so these copies have distinct lookups.
+  const aliases = new Map();
+  for (const oldPath of target.parts) {
+    const stem = oldPath.replace(/_\d+_extra\.asset$/, '');
+    assert.notEqual(stem,oldPath);
+    let id;
+    for (let serial=900; serial<=999; serial++) {
+      const trial=stem+'_'+serial;
+      if (!chosen.has(trial) && !['extra','extramobile','lod0','lod1','lod2','lod3','lod4','lod5'].some(suffix=>A.paths.has(trial+'_'+suffix+'.asset'))) {
+        id=trial;
+        break;
+      }
+    }
+    assert.ok(id, oldPath);
+    chosen.add(id);
+    aliases.set(oldPath,id+'_extra.asset');
+  }
+  for (const entry of proposed.t.data.part.avatarPartMap.m_entries) {
+    const old=target.parts.find(p=>path.basename(p)==='ast_'+entry.partName+'_extra.asset');
+    if (old) entry.partName=path.basename(aliases.get(old)).slice(4,-'_extra.asset'.length);
+  }
+
+  update(proposed.entity,proposed.t);
+  rename(b,target.prefab,alias,changed);
+  const prefab = rebuilt(b, sf.withStudioObjects(b.main, changed, added)), reconstructed = rig(prefab);
+  const resolved = new Set([...reconstructed.byHash.keys()].map((k)=>hash(reconstructed.name(k))));
+  const unresolved = selected.filter(([p])=>!resolved.has(hash(p)));
+  assert.deepEqual(unresolved, []);
+  const parts = [];
+  for(const part of target.parts){
+    const old = get(part), p = old.objects.find(o=>o.cls===114&&o.root.children.some(n=>n.name==='meshDatas')), tree = val(old,p);
+    const pa = aliases.get(part), patches = new Map();
+    tree.partName = path.basename(pa).slice(4,-'_extra.asset'.length);
+    tree.m_Name = path.basename(pa,'.asset');
+    for(const md of tree.meshDatas){
+      assert.equal(md.mesh.m_FileID, 0,'meshes must be local');
+      const o = objAt(old,md.mesh.m_PathID), mesh = val(old,o), before=mesh.m_BindPose.map(matFrom);
+      assert.equal(md.useBoneHashes.length,before.length);
+      for(let i=0;i<before.length;i++){
+        const h=md.useBoneHashes[i];
+        assert.equal(mesh.m_BoneNameHashes[i],hash(native.name(h)));
+        mesh.m_BindPose[i]=matTo(mul(inverse(newWorld.get(h)),mul(nativeWorld.get(h),before[i])));
+        mesh.m_BoneNameHashes[i]=hash(proposed.name(h));
+      }
+      const present = new Set(md.bones.map(b=>b.boneHash));
+      for(const d of md.bones){
+        const r=proposed.byHash.get(d.boneHash);
+        d.parentHash=r.entry.parentHash;
+        d.localPosition=r.local.m_LocalPosition;
+        d.localScale=r.local.m_LocalScale;
+        d.localEulerAngles=unityEuler(r.local);
+      }
+      for(const d of md.bones.slice()){
+        for(let p=d.parentHash;p&&proposed.byHash.has(p)&&!present.has(p);) {
+          const r=proposed.byHash.get(p);
+          md.bones.push({boneName:r.go.m_Name,boneHash:p,parentHash:r.entry.parentHash,
+            localEulerAngles:unityEuler(r.local),localPosition:r.local.m_LocalPosition,localScale:r.local.m_LocalScale});
+          present.add(p);
+          p=r.entry.parentHash;
+        }
+      }
+      patches.set(o.pathId,A.sf.write(o.root,mesh));
+    }
+    patches.set(p.pathId,A.sf.write(p.root,tree));
+    rename(old,part,pa,patches);
+    parts.push({ original: part, alias: pa,
+      b: rebuilt(old, sf.withStudioObjects(old.main, patches)), partId: p.pathId });
+  }
+  log(target.variant + ': rebound ' + selected.length + ' animated paths and added ' + enlisted.length + ' joints');
+  return { prefab: { original: target.prefab, alias, b: prefab }, parts };
+}
+
+module.exports = { apply, share, fieldPose, rig, worlds, rebuilt };

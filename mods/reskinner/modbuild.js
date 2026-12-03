@@ -173,6 +173,8 @@ class Builder {
     const springs = new Map();
     const skippedSkin = new Set();
     for (const e of [...this.mod.edits, ...this.deletedMeshes()]) {
+      // Field clones add their spring carriers after rebinding to the field rest pose.
+      if (e.action === 'skin' && this.isolated) continue;
       if (e.action === 'skin' && !physics.clothComponents(this, e.part)) {
         skippedSkin.add(e.part);
         continue;
@@ -249,7 +251,7 @@ function editedParts(mod) {
   return new Set(edits);
 }
 
-function build(A, modDirs, { outDir, log = () => {} } = {}) {
+function build(A, modDirs, { outDir, log = () => {}, objectsOnly = false } = {}) {
   if (!Array.isArray(modDirs) || !modDirs.length) throw new Error('Select at least one character mod.');
   const changed = new Map(), owners = new Map(), heightOwners = new Map();
   const report = { meshes: [], bundles: 0, packs: [], notes: [] };
@@ -269,6 +271,7 @@ function build(A, modDirs, { outDir, log = () => {} } = {}) {
     }
     for (const part of editedParts(mod)) owners.set(part, name);
     const builder = new Builder(A, dir, mod, changed, log);
+    builder.isolated = objectsOnly;
     height.share(builder, heightOwners);
     builders.push(builder);
   }
@@ -298,6 +301,7 @@ function build(A, modDirs, { outDir, log = () => {} } = {}) {
     report.meshes.push(...builder.meshes);
     report.notes.push(...builder.notes);
   }
+  if (objectsOnly) return { changed, report };
   log('Rebuilding ' + changed.size + ' bundles');
   if (changed.size) stage(A, changed, outDir, report);
   return { stage: report.bundles ? outDir : null, report };

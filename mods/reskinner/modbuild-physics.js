@@ -302,4 +302,301 @@ function skirt(builder, scale) {
   builder.notes.push('Skirt length ×' + scale.toFixed(2) + ': ' + selected.size + ' bones moved');
 }
 
-module.exports = { clothComponents, jiggleEntries, skin, apply, skirt };
+
+// Field copies carry local physics holders and colliders. Reference objects are
+// read through the original CABs. Every changed object belongs to the copy.
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert/strict');
+const { mul, matFrom, field: mapField } = require('./modbuild-math');
+const { rig, worlds, rebuilt } = require('./modbuild-height');
+const { Layout, refreshBoneBounds, triangles } = require('./modbuild-mesh');
+const { load } = require('./modbuild-npz');
+const ptr = (id) => ({ m_FileID: 0, m_PathID: String(id) });
+const objAt = (b, id) => b.byId.get(String(id));
+const val = (b, o) => require('./serialized-file').read(b.main, o);
+const datum = (r) => val(r.b, r.obj);
+const arrays = (n) => Array.from({ length: n.shape[0] }, (_, i) => Array.from(n.data.subarray(i * n.shape[1], (i + 1) * n.shape[1])));
+
+function springWeights(A, rest, copy, fieldCloth, mod, dir, log) {
+  const abs = (r, p) => A.resolve(r.b, p, { readOnly: true });
+  const list = (r) => datum(r).magicaCloth2ComponentDatas.map(pointer => ({ pointer, ref: abs(r, pointer) }))
+    .filter(x => x.ref).map(x => ({ ...x, value: datum(x.ref) }));
+ const springs = list(fieldCloth).filter(x => x.value.clothType === SPRING);
+ const nativeSpring = springs.find(x => x.value.m_Name.endsWith('_XX')) || springs[0];
+ if (!nativeSpring) throw new Error('The field outfit has no BoneSpring template.');
+ const trees=new Map(), added=[];
+ const builder={
+   A,mod,added,previousAdded:new Map(),ancestry:new Map(),notes:[],
+   withField:()=>fieldCloth,resolve:abs,
+   read(ref){
+     const v=datum(ref);
+     if(ref===fieldCloth)v.magicaCloth2ComponentDatas=[nativeSpring.pointer];
+     return v;
+   },
+   tree(ref){
+     const k=ref.b.id+':'+ref.obj.pathId;
+     if(!trees.has(k))trees.set(k,{ref,value:this.read(ref)});
+     return trees.get(k).value;
+   }
+ };
+ const cloth=copy.parts.find(x=>x.original.includes('_cloth_'));
+ const orig=A.at(cloth.original);
+ const part=cloth.b;
+ const po=part.objects.find(o=>o.cls===114&&o.root.children.some(n=>n.name==='meshDatas'));
+ const pt=val(part,po), oldPart=val(orig,objAt(orig,po.pathId));
+ const changed=new Map(), usedCarriers=new Set();
+ let springEntries;
+ const exportRoot = dir && fs.realpathSync(dir);
+ for(const edit of mod.edits.filter(e=>e.action==='skin'&&e.part===cloth.original)){
+   const d=pt.meshDatas.find(m=>m.meshName===edit.mesh), obj=objAt(part,d.mesh.m_PathID), tree=val(part,obj);
+   const original=val(orig,objAt(orig,oldPart.meshDatas.find(m=>m.meshName===edit.mesh).mesh.m_PathID));
+   const oldL=new Layout(original);
+   const lod0=oldL.channel(0,0).rows(3);
+   const file = fs.realpathSync(path.resolve(exportRoot, edit.file));
+   const relative = path.relative(exportRoot, file);
+   if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+     throw new Error('Edit payload is outside its mod directory.');
+   }
+   const npz = load(file), sourcePoints = arrays(npz.orig), values = arrays(npz.weights);
+   const l=new Layout(tree,Buffer.from(tree.m_VertexData.m_DataSize));
+   const entries=jiggleEntries(builder,d.bones);
+   springEntries ??= entries;
+   assert.deepEqual(entries.map(e=>[e.bone.boneHash,e.bone.parentHash]),springEntries.map(e=>[e.bone.boneHash,e.bone.parentHash]));
+   for(const [i,e] of entries.entries()){
+     assert.ok(Math.hypot(...sub(xyz(e.matrix),xyz(springEntries[i].matrix)))<0.0001);
+   }
+   const old=tree.m_BindPose.length;
+   const draft = { ...d, bones: d.bones.slice(), useBoneHashes: d.useBoneHashes.slice() };
+   const touched=skin(tree,l,draft,entries,{lod0,values:mapField(sourcePoints,values,lod0),
+     names:(npz.groups||npz.bones).data,carrier:!!npz.groups});
+   if (!touched) continue;
+   Object.assign(d, draft);
+
+   // A changed weight mix can move a vertex even in the reference pose. Solve
+   // for its new local position so the old and new weighted transforms agree.
+   const sourceTree=val(part,obj);
+   const sourceMesh=new Layout(sourceTree);
+   const actualWorld=worlds(rest);
+   const oldHashes = oldPart.meshDatas.find(m=>m.meshName===edit.mesh).useBoneHashes;
+   const oldMatrices=sourceTree.m_BindPose.map((b,i)=>mul(actualWorld.get(oldHashes[i]),matFrom(b)));
+   const springWorld=new Map(entries.map(e=>{
+     const m=actualWorld.get(e.bone.parentHash);
+     const p=transform(m,vec(e.bone.localPosition));
+     const w=m.slice();
+     [w[3],w[7],w[11]]=p;
+     return [e.bone.boneHash,w];
+   }));
+   const nextMatrices=tree.m_BindPose.map((b,i)=>{
+     const h=d.useBoneHashes[i];
+     return mul(actualWorld.get(h)||springWorld.get(h),matFrom(b));
+   });
+   function weightedMatrix(layout,i,matrices){
+     const sw=weights(layout), ix=layout.channel(13), ws=sw.row(i);
+     const result=new Array(16).fill(0);
+     const sum=ws.reduce((a,b)=>a+b,0);
+     for(const [j,w] of ws.entries()){
+       if(!w)continue;
+       const m=matrices[ix.read(i,j)];
+       for(let k=0;k<16;k++)result[k]+=m[k]*w/sum;
+     }
+     return result;
+   }
+   const p0=sourceMesh.channel(0,0), p1=l.channel(0,0);
+   let afterError=0;
+   for(let i=0;i<l.n;i++){
+     const oldMat=weightedMatrix(sourceMesh,i,oldMatrices), newMat=weightedMatrix(l,i,nextMatrices);
+     const wanted=transform(oldMat,p0.row(i,3));
+     const current=transform(newMat,p1.row(i,3));
+     const delta=norm(sub(current,wanted));
+     if(delta>1e-7){
+       p1.set(i,transform(inverse(newMat),wanted));
+     }
+     afterError=Math.max(afterError,norm(sub(transform(newMat,p1.row(i,3)),wanted)));
+   }
+   assert.ok(afterError < 0.00001, 'Jiggle changed the reference pose by more than 0.01 mm.');
+
+
+   refreshBoneBounds(tree,l);
+   tree.m_VertexData.m_DataSize=l.data;
+   const wc=weights(l), ic=l.channel(13); let carriers=0;
+   for(let i=0;i<l.n;i++){
+     const v=wc.row(i), k=ic.row(i);
+     assert.ok(Math.abs(v.reduce((a,b)=>a+b,0)-1)<0.01);
+     for(let j=0;j<v.length;j++)if(v[j]>0&&k[j]>=old){carriers++;usedCarriers.add(d.useBoneHashes[k[j]]);}
+   }
+   log(edit.mesh + ': ' + touched + ' jiggle vertices, ' + carriers + ' carrier weights');
+   changed.set(obj.pathId,A.sf.write(obj.root,tree));
+ }
+ if (!springEntries || !usedCarriers.size) return [{ from: nativeSpring.ref, value: nativeSpring.value }];
+ changed.set(po.pathId,A.sf.write(po.root,pt));
+ const meshOut=rebuilt(part,A.sf.withStudioObjects(part.main, changed));
+ cloth.b = meshOut;
+ for(const d of val(meshOut,objAt(meshOut,po.pathId)).meshDatas)if(d.bones.some(b=>usedCarriers.has(b.boneHash))){
+   const o=objAt(meshOut,d.mesh.m_PathID);
+   assert.equal(val(meshOut,o).m_BindPose.length,d.useBoneHashes.length);
+ }
+ apply(builder, cloth.original, springEntries);
+ const source = trees.get(nativeSpring.ref.b.id + ':' + nativeSpring.ref.obj.pathId)?.value || nativeSpring.value;
+ return [{ from: nativeSpring.ref, value: source }, ...added.map(({ template, value }) => ({ from: template, value }))];
+}
+
+
+function fieldPhysics(A, copy, target, field, dir, log) {
+ const name = target.variant;
+ const source = A.at(field.prefab), b = copy.prefab.b;
+ const ab = (r,p) => A.resolve(r.b,p,{ readOnly: true });
+ const read = datum;
+ const ref = (row, kind) => {
+   const part = row.parts.find(p => p.includes('_' + kind + '_'));
+   const asset = part?.replace('/Part/', '/MagicaCloth2/').replace('_lod0.asset', '.asset');
+   if (!asset || !A.paths.has(asset)) return null;
+   const b = A.at(asset);
+   const obj = b.objects.find(o => o.cls === 114 && o.root.children.some(n => n.name === 'magicaCloth2ComponentDatas'));
+   return obj && { b, obj };
+ };
+ const r = rig(b), f = rig(source), w1 = worlds(r), w0 = worlds(f);
+ const mod = dir ? JSON.parse(fs.readFileSync(path.join(dir, 'mod.json'), 'utf8')) : { edits: [] };
+ const changed=new Map(), add=[], used=new Set(b.objects.map(x=>x.pathId));
+ const newId=()=>{let x=-100n;while(used.has(String(x)))x--;used.add(String(x));return String(x);};
+ const save=(o,v)=>changed.set(o.pathId,A.sf.write(o.root,v));
+ const donorPhysics=f.t.data.magicaCloth2, targetPhysics=r.t.data.magicaCloth2;
+ r.t.data.magicaCloth.isActive=0;
+ targetPhysics.isActive=1;
+ // Keep the copied prefab's external table. Only borrow types whose MonoScript
+ // reference points to the same CAB and file slot in both serialized files.
+ const xref=(ref,v)=> {
+   const [,dest]=b.objects.externals.entries().find(([_,cab])=>cab===ref.b.objects.externals[v.m_Script.m_FileID-1])||[];
+   if(!dest)throw Error('Clone needs an additional MonoScript external');
+   const i=b.objects.externals.indexOf(dest);
+   assert.equal(i+1,v.m_Script.m_FileID,'script file number differs');
+ };
+ const colliders=new Map(), colliderSources=new Map(), colliderAliases = new Map();
+ for(const ent of donorPhysics.colliderMap.m_entries){
+   const o=ab({b:source},ent.component), v=read(o);
+   const go=ab(o,v.m_GameObject), g=read(go), t=ab(go,g.m_Component[0].component), value=read(t);
+   const parent=[...f.byHash].find(([,x])=>x.obj.pathId===value.m_Father.m_PathID)?.[0];
+   if(!parent||!r.byHash.has(parent))continue;
+   xref(o,v);
+   const anchor=r.byHash.get(parent), gi=newId(), ti=newId(), ci=newId();
+   value.m_GameObject=ptr(gi);value.m_Father=ptr(anchor.obj.pathId);value.m_Children=[];
+   g.m_Component=[{component:ptr(ti)},{component:ptr(ci)}];
+   anchor.local.m_Children.push(ptr(ti));
+   save(anchor.obj,anchor.local);
+   v.m_GameObject=ptr(gi);
+   add.push({from:t,id:ti,value},{from:go,id:gi,value:g},{from:o,id:ci,value:v});
+   colliders.set(ent.nameHash,ci);colliderSources.set(o.obj.pathId,v); colliderAliases.set(o.obj.pathId,ci); colliderAliases.set(go.obj.pathId,gi); colliderAliases.set(t.obj.pathId,ti);
+   targetPhysics.colliderMap.m_entries.push({nameHash:ent.nameHash,component:ptr(ci)});
+ }
+ for(const v of colliderSources.values())if(v.symmetryTarget&&v.symmetryTarget.m_PathID!=='0'){
+   const source=v.symmetryTarget.m_PathID;
+   const remap = colliderAliases.get(source);
+   if(!remap){ v.symmetryMode=0;v.autoDetectSymmetry=0; }
+   v.symmetryTarget=ptr(remap||"0");
+ }
+ const holderOf=(h,kind,components)=>{
+   assert.ok(components.length);
+   const dst=read(h), id=newId();
+   xref(h,dst);
+   dst.m_Name='apfield_'+kind+'_'+name;
+   dst.magicaCloth2ComponentDatas=components.map(ptr);
+   add.push({from:h,id,value:dst});
+   const partName=r.t.data.part.avatarPartMap.m_entries.find(p=>p.partName.includes('_'+kind+'_')).partName;
+   targetPhysics.clothPartMap.m_entries.push({avatar:ptr(r.entity.pathId),partName,magicaCloth2Asset:ptr(id)});
+ };
+ const component=(from,v,label)=>{
+   const id=newId();
+   xref(from,v);
+   v.m_GameObject=ptr('0');
+   v.m_Name=v.nodeName='apfield_'+label+'_'+name;
+   v.nodeHash=hash(v.nodeName)|0;
+   add.push({from,id,value:v});
+   return id;
+ };
+ // Borrow a bone-cloth group only if it can resolve on the cloned hair rig.
+ const hair=ref(field,'hair'), hi=[];
+ for(const [i,p] of (hair ? read(hair).magicaCloth2ComponentDatas : []).entries()){
+   const rr=ab(hair,p), c=read(rr), used=new Set(c.useTranHashList), roots=new Set(c.rootTranHashList);
+   if(c.clothType!==1||c.useTranHashList.some(h=>!r.byHash.has(h)))continue;
+   const parentOf=(rig,h)=>rig.byHash.get(h).entry.parentHash;
+   if(c.useTranHashList.some(h=>parentOf(f,h)!==parentOf(r,h)&&(!roots.has(h)||used.has(parentOf(r,h)))))continue;
+   if(c.colliderHashList.some(h=>!colliders.has(h)))continue;
+   if (c.selectionData.positions.length !== used.size) continue;
+   const remap=c.selectionData.positions.map(p=>{
+     const near=[...used].map(h=>[h,norm(sub(xyz(w0.get(h)),vec(p)))]).sort((a,b)=>a[1]-b[1]);
+     return near[0][1] < 0.002 ? near[0][0] : undefined;
+   });
+   if (remap.includes(undefined) || new Set(remap).size !== used.size) continue;
+   c.selectionData.positions=c.selectionData.positions.map((p,i)=>asVec(transform(mul(w1.get(remap[i]),inverse(w0.get(remap[i]))),vec(p))));
+   const live=c.useTranHashList.map(h=>r.byHash.get(h).local);
+   c.useTranPosList=live.map(x=>x.m_LocalPosition);c.useTranQuaList=live.map(x=>x.m_LocalRotation);c.useTranScaleList=live.map(x=>x.m_LocalScale);
+   hi.push(component(rr,c,'hair'+i));
+
+ }
+ if (hi.length) holderOf(hair,'hair',hi);
+
+ const cloth = ref(field, 'cloth');
+ if (!cloth) throw new Error(field.variant + ' has no field cloth physics template.');
+ const sources = read(cloth).magicaCloth2ComponentDatas.map(p => ab(cloth, p)).filter(Boolean);
+ const fallback = sources.find(o => read(o).clothType === 1 && read(o).m_Name.endsWith('_QZ'));
+ const springs = springWeights(A, r, copy, cloth, mod, dir, log);
+ const ci = springs.map(({ from, value }, i) => component(from, value, 'spring' + i));
+ const descriptor = copy.parts.find(c => c.original.includes('_cloth_'));
+ const cb = descriptor.b, worn = val(cb, objAt(cb, descriptor.partId));
+ // An edit can leave the skin and bone list intact while clearing the triangles.
+ // Generate secondary motion from weights on surviving faces.
+ const influenced=new Set();
+ for(const md of worn.meshDatas){
+   const mesh=val(cb,objAt(cb,md.mesh.m_PathID)), l=new Layout(mesh), wg=l.channel(12)?weights(l):null,ix=l.channel(13);
+   if(!wg||!ix)continue;
+   const active=new Set(triangles(mesh).filter(([a,b,c])=>a!==b&&a!==c&&b!==c).flat());
+   for(const i of active){
+     const row=wg.row(i);
+     for(const [j,w] of row.entries())if(w>0)influenced.add(md.useBoneHashes[ix.read(i,j)]);
+   }
+ }
+ for (const [label, pattern] of [['skirt',/cloth.*(?:Skirt|Dress)/i],['accessory',/cloth.*(?:Butterfly|Ribbon|Bow)/i]]) {
+ const clothing=new Set([...r.byHash].filter(([h,e])=>pattern.test(e.go.m_Name)&&influenced.has(h)).map(([h])=>h));
+ for(const h of [...clothing]) {
+   for(let p=r.byHash.get(h)?.entry.parentHash;/cloth.*(?:Skirt|Dress)/i.test(r.byHash.get(p)?.go.m_Name||'');p=r.byHash.get(p).entry.parentHash)clothing.add(p);
+ }
+ const root=[...clothing].filter(h=>!clothing.has(r.byHash.get(h).entry.parentHash));
+ const dynamic=[...clothing].filter(h=>!root.includes(h));
+ if(dynamic.length&&fallback){
+   const c=read(fallback);
+   c.useTranHashList=[...root,...dynamic];
+   c.rootTranHashList=root;
+   c.useTranPosList=c.useTranHashList.map(h=>r.byHash.get(h).local.m_LocalPosition);
+   c.useTranQuaList=c.useTranHashList.map(h=>r.byHash.get(h).local.m_LocalRotation);
+   c.useTranScaleList=c.useTranHashList.map(h=>r.byHash.get(h).local.m_LocalScale);
+   c.selectionData.positions=c.useTranHashList.map(h=>asVec(xyz(w1.get(h))));
+   c.selectionData.attributes=[...root.map(()=>({Value:1})),...dynamic.map(()=>({Value:2}))];
+   c.colliderHashList=label==='accessory'?[]:donorPhysics.colliderMap.m_entries.filter(e=>colliders.has(e.nameHash)&&/Hips|UpLeg/.test(read(ab({b:source},read(ab({b:source},e.component)).m_GameObject)).m_Name)).map(e=>e.nameHash);
+   ci.push(component(fallback,c,label));
+   log(name + ': ' + label + ' physics on ' + dynamic.length + ' bones');
+ }
+ }
+ holderOf(cloth,'cloth',ci);
+ save(r.entity,r.t);
+ const main=A.sf.withForeignObjects(b.main,changed,add), clone=rebuilt(b,main), test=rig(clone).t.data.magicaCloth2;
+ const builtColl=new Set(test.colliderMap.m_entries.map(x=>x.nameHash));
+ for(const ent of test.colliderMap.m_entries){
+   const o=objAt(clone,ent.component.m_PathID), c=val(clone,o), go=val(clone,objAt(clone,c.m_GameObject.m_PathID));
+   assert.ok(go.m_Component.some(x=>x.component.m_PathID===o.pathId));
+ }
+ assert.equal(test.clothPartMap.m_entries.length, hi.length ? 2 : 1);
+ const clothBones=new Set(worn.meshDatas.flatMap(m=>m.bones.map(b=>b.boneHash)));
+ for(const ent of test.clothPartMap.m_entries){
+   const holder=val(clone,objAt(clone,ent.magicaCloth2Asset.m_PathID));
+   for(const p of holder.magicaCloth2ComponentDatas){
+     const c=val(clone,objAt(clone,p.m_PathID));
+     assert.ok(c.colliderHashList.every(h=>builtColl.has(h))); const sc=A.resolve(clone,c.m_Script,{readOnly:true}); assert.ok(val(sc.b,sc.obj).m_ClassName.includes("Magica"));
+     assert.ok(c.useTranHashList.every(h=>r.byHash.has(h)||clothBones.has(h)));
+   }
+ }
+ copy.prefab.b = clone;
+ log(name + ': ' + hi.length + ' hair groups, ' + ci.length + ' cloth groups and ' + colliders.size + ' colliders');
+
+}
+
+module.exports = { clothComponents, jiggleEntries, skin, apply, skirt, fieldPhysics };

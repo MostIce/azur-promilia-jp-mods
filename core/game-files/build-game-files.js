@@ -163,17 +163,30 @@ async function manifestOutput(outputs, pkg, { gameDir, dataDir, state, log }) {
  * Put one staged folder into the build: { dir } holds plan.json ({ files: [{ path, sha256_original,
  * sha256_new }] }, paths relative to the game folder) and the files at those paths, as
  * the Reskinner stages them. Every file must have been built from the originals the core keeps.
+ * Optional stringAppends: [{ id, text, hash?, fixed? }]. The IDs start at the original pool count.
+ * They are local to this stage and may be used in its appended manifest asset records.
+ * For an opaque pack containing a string ID, fixed requires the allocator to keep that ID.
+ * Fixed IDs reserve a contiguous prefix before the remappable strings are allocated.
  */
-async function applyStage(stageDir, outputs, ctx) {
-  const { gameDir } = ctx;
-  const res = files.resDir(gameDir);
-  const stale = (name) => new Error(`${name} was built from different game files than the ones the mods keep as originals. Apply changes again; if that does not help, the game updated since the models were built.`);
+function readStage(stageDir, originalStringCount) {
   let plan;
   try {
     plan = JSON.parse(fs.readFileSync(path.join(stageDir, 'plan.json'), 'utf8'));
   } catch (e) {
     throw new Error(`The staged models in ${stageDir} are missing or damaged (${e.message}). Apply changes again.`);
   }
+  for (const [i, { id, text }] of (plan.stringAppends || []).entries()) {
+    if (id !== originalStringCount + i || typeof text !== 'string' || !text) throw new Error('Invalid staged string address.');
+  }
+  return { stageDir, plan };
+}
+
+async function applyStage({ stageDir, plan }, outputs, ctx) {
+  const { gameDir } = ctx;
+  const res = files.resDir(gameDir);
+  const stale = (name) => new Error(`${name} was built from different game files than the ones the mods keep as originals. Apply changes again; if that does not help, the game updated since the models were built.`);
+  const stringIds = new Map();
+  for (const { id, text, hash } of (plan.stringAppends || [])) stringIds.set(id, ctx.pool.append(text, hash));
   // manifests first: a pack is checked against its package's original manifest
   const list = (plan.files || []).map((f) => {
     const file = path.resolve(gameDir, f.path);
@@ -193,7 +206,19 @@ async function applyStage(stageDir, outputs, ctx) {
       if (files.sha256(data) !== f.sha256_new) throw damaged();
       const out = await manifestOutput(outputs, f.pkg, ctx);
       if (out[0].file !== f.file || files.sha256(out[2]) !== f.sha256_original) throw stale(f.name);
-      const merged = manifest.withChangesOf(out[1], out[2], data);
+      const staged = manifest.parse(data);
+      const base = manifest.parse(out[2]);
+      for (let i = base.assets.count; i < staged.assets.count; i++) {
+        const id = manifest.record(staged, 'assets', i).readUInt32LE(4);
+        if (id >= ctx.pool.baseCount && !stringIds.has(id)) throw new Error('A staged asset is missing its string address.');
+      }
+      for (let i = base.packs.count; i < staged.packs.count; i++) {
+        const name = manifest.pack(staged, i).name + '.r';
+        if (!list.some(p => p.pkg === f.pkg && p.folder === 'BundleFiles' && p.name === name && p.added)) {
+          throw new Error(`The staged manifest is missing its added pack ${name}.`);
+        }
+      }
+      const merged = manifest.withChangesOf(out[1], out[2], data, stringIds);
       out[1] = merged.buf;
       out[3] = true;
       records += merged.records;
@@ -237,7 +262,8 @@ async function applyStage(stageDir, outputs, ctx) {
 // ---------------------------------------------------------------- editors given to the mods
 
 /**
- * String pool editor. IDs stay the same; changed strings are added at the end of the pool.
+ * Existing string IDs stay fixed. append(text, hash?) returns a new ID, shared by
+ * stages appending identical text. A native hash is optional for ID-only strings.
  *   count          number of string IDs
  *   bytes(id)      the original UTF-8 bytes (fast; null for a null string)
  *   text(id)       the current text (with earlier mods' changes)
@@ -245,15 +271,35 @@ async function applyStage(stageDir, outputs, ctx) {
  */
 function poolEditor(g) {
   const changes = new Map();
+  const appended = [];
+  const byText = new Map();
+  const get = (id) => appended[id - g.info.count];
   return {
-    count: g.info.count,
-    bytes: (id) => pool.bytes(g.poolPlain, g.info, id),
-    text: (id) => (changes.has(id) ? changes.get(id) : pool.get(g.poolPlain, g.info, id)),
+    baseCount: g.info.count,
+    get count() { return g.info.count + appended.length; },
+    bytes: (id) => get(id) ? Buffer.from(get(id).text) : pool.bytes(g.poolPlain, g.info, id),
+    text: (id) => get(id)?.text ?? (changes.has(id) ? changes.get(id) : pool.get(g.poolPlain, g.info, id)),
+    append: (text, hash) => {
+      if (typeof text !== 'string') throw new Error('A new pool string must be text.');
+      if (hash !== undefined) hash = String(hash);
+      if (byText.has(text)) {
+        const id = byText.get(text);
+        if (hash !== get(id).hash) throw new Error('Conflicting staged string hash.');
+        return id;
+      }
+      if (pool.find(g.poolPlain, g.info, text) >= 0) throw new Error('A staged string already exists in the original pool.');
+      const id = g.info.count + appended.length;
+      byText.set(text, id);
+      appended.push({ text, hash });
+      return id;
+    },
     set: (id, text) => {
+      if (id <= 0 || id >= g.info.count) throw new Error('Only original pool strings can be replaced.');
       if (text === pool.get(g.poolPlain, g.info, id)) changes.delete(id);
       else changes.set(id, String(text));
     },
     changes,
+    appended,
   };
 }
 
@@ -387,34 +433,43 @@ async function build(opts) {
   }
 
   // Staged packs (after the cameras, so a pack two mods change is caught).
+  const editor = poolEditor(g);
   const stageUsers = plans.filter((p) => p.edits['asset-packs']);
   if (stageUsers.length) {
     progress(0.2, 'Adding the replaced models');
-    const ctx = { gameDir, dataDir, state, log };
+    const ctx = { gameDir, dataDir, state, log, pool: editor };
+    const staged = [];
     for (const { mod, edits } of stageUsers) {
       const dirs = [];
       await edits['asset-packs']({ add: (dir) => dirs.push(String(dir)) });
+      staged.push({ mod, stages: dirs.map(dir => readStage(dir, g.info.count)) });
+    }
+    const fixed = staged.flatMap(({ stages }) => stages.flatMap(({ plan }) =>
+      (plan.stringAppends || []).filter(row => row.fixed)));
+    for (const { id, text, hash } of fixed.sort((a, b) => a.id - b.id)) {
+      if (editor.append(text, hash) !== id) throw new Error(`Staged packs cannot reserve string ID ${id}.`);
+    }
+    for (const { mod, stages } of staged) {
       const stats = { packs: 0, records: 0 };
-      for (const dir of dirs) {
-        const r = await applyStage(dir, outputs, ctx);
+      for (const stage of stages) {
+        const r = await applyStage(stage, outputs, ctx);
         stats.packs += r.packs;
         stats.records += r.records;
       }
-      modStats[mod.id]['asset-packs'] = dirs.length ? stats : null;
+      modStats[mod.id]['asset-packs'] = stages.length ? stats : null;
     }
   }
 
   const poolUsers = plans.filter((p) => p.edits['string-pool']);
-  if (poolUsers.length) {
+  if (poolUsers.length || editor.appended.length) {
     progress(0.3, 'Editing the game text');
-    const editor = poolEditor(g);
     for (const { mod, edits } of poolUsers) modStats[mod.id]['string-pool'] = (await edits['string-pool'](editor)) || null;
-    if (editor.changes.size) {
+    if (editor.changes.size || editor.appended.length) {
       progress(0.5, 'Building the game text');
-      const patched = pool.patch(g.poolPlain, g.info, editor.changes);
+      const patched = pool.patch(g.poolPlain, g.info, editor.changes, editor.appended);
       mmap.encode(patched, g.poolSeed);
       outputs[0] = [g.poolT, patched, g.poolOriginal, true];
-      log(`String pool: ${editor.changes.size} strings changed.`);
+      log(`String pool: ${editor.changes.size} strings changed, ${editor.appended.length} appended.`);
     }
   }
 
