@@ -161,8 +161,63 @@ function stage(A, changed, outDir, report) {
   fs.writeFileSync(path.join(folder, 'plan.json'), JSON.stringify(plan, null, 2), { flag: 'wx' });
 }
 
-// Each clone owns its bundle and pack. Original dependency spans remain valid because the
-// clone keeps the original external CAB references and attaches its new components locally.
+const bundleName = (asset) => 'd_' + asset.replace(/\.[^./]+$/, '').toLowerCase().replace(/[\/]/g, '_');
+const cloneCab = (asset) => 'CAB-' + digest('md5', 'luk-reskinner:field-bundle:' + bundleName(asset));
+const fileKey = (name) => {
+  const bytes = Buffer.alloc(16);
+  encode(name).forEach((half, i) => bytes.writeBigUInt64LE(half, i * 8));
+  return bytes;
+};
+
+function cloneSerializedFile(sf, clone, originalMain, streams) {
+  const data = clone.b.main;
+  const objects = sf.objects(data);
+  const header = objects.find(o => o.cls === 142);
+  const bundle = sf.read(data, header);
+  const entry = bundle.m_Container.find(r => r.first.toLowerCase() === clone.original.toLowerCase());
+  if (!entry) throw new Error('Missing AssetBundle container entry for ' + clone.original);
+  // Stock containers spell the full path with its original casing. VString's
+  // lowercased lookup key is separate from the path passed to Unity.
+  entry.first = clone.alias;
+  bundle.m_Name = bundle.m_AssetBundleName = bundleName(clone.alias);
+
+  const oldIds = new Set(sf.objects(originalMain).map(o => o.pathId));
+  const added = objects.filter(o => !oldIds.has(o.pathId));
+  if (added.length) {
+    const { preloadIndex, preloadSize, asset } = entry.second;
+    const end = preloadIndex + preloadSize;
+    const preloads = bundle.m_PreloadTable;
+    if (end > preloads.length) throw new Error('Invalid preload span for ' + clone.original);
+    if (end !== preloads.length) {
+      entry.second.preloadIndex = preloads.length;
+      preloads.push(...preloads.slice(preloadIndex, end));
+    }
+    preloads.push(...added.map(o => ({ m_FileID: 0, m_PathID: o.pathId })));
+    entry.second.preloadSize += added.length;
+    const main = bundle.m_MainAsset;
+    if (main.asset.m_FileID === asset.m_FileID && main.asset.m_PathID === asset.m_PathID &&
+        main.preloadIndex === preloadIndex && main.preloadSize === preloadSize) {
+      main.preloadIndex = entry.second.preloadIndex;
+      main.preloadSize = entry.second.preloadSize;
+    }
+  }
+
+  const changes = new Map([[header.pathId, sf.write(header.root, bundle)]]);
+  for (const o of objects) {
+    if (!o.root.children.some(n => n.name === 'm_StreamData' || n.name === 'm_Resource')) continue;
+    const value = sf.read(data, o);
+    const stream = value.m_StreamData || value.m_Resource;
+    const field = value.m_StreamData ? 'path' : 'm_Source';
+    const replacement = streams.get(stream[field]);
+    if (!replacement) continue;
+    stream[field] = replacement;
+    changes.set(o.pathId, sf.write(o.root, value));
+  }
+  return sf.withObjects(data, changes);
+}
+
+// Stock prefabs equip cloth, hair and head by partName. fieldPose changes those names
+// to the cloned part addresses. The serialized external CABs are shared dependencies.
 function stageClones(A, clones, outDir) {
   const { outDir: folder, plan, put } = stageOutput(A, outDir);
   const { m, manifest } = A;
@@ -171,6 +226,10 @@ function stageClones(A, clones, outDir) {
   const suffixes = { assets: [], bundles: [], keys: [], packs: [] };
   plan.stringAppends = [];
   const wanted = new Set(clones.map(c => c.original));
+  const names = new Set(clones.map(c => bundleName(c.alias)));
+  if (names.size !== clones.length || [...A.paths.keys()].some(asset => names.has(bundleName(asset)))) {
+    throw new Error('A field clone would reuse an existing bundle name.');
+  }
   const originals = new Map();
   for (let i = 0; i < m.assets.count && originals.size < wanted.size; i++) {
     const record = manifest.record(m, 'assets', i);
@@ -178,6 +237,16 @@ function stageClones(A, clones, outDir) {
     if (wanted.has(address)) originals.set(address, record);
   }
   const taken = new Set(manifest.packs(m).map(p => p.name));
+  const takenKeys = new Set();
+  const keys = m.buf.subarray(m.keys.offset, m.keys.offset + m.keys.count * m.keys.record);
+  const stockKeyExists = (name) => {
+    const key = fileKey(name);
+    for (let i = keys.indexOf(key); i >= 0; i = keys.indexOf(key, i + 1)) {
+      if (i % m.keys.record === 0) return true;
+    }
+    return false;
+  };
+  const cabs = new Set();
   for (const [i, clone] of clones.entries()) {
     const record = originals.get(clone.original);
     if (!record) throw new Error('No manifest entry for ' + clone.original);
@@ -195,11 +264,22 @@ function stageClones(A, clones, outDir) {
     const parsed = unity.parse(raw);
     const cipher = unity.makeCipher(parsed.cnBlob);
     const payload = unity.payload(parsed, cipher);
-    const cab = digest('md5', clone.alias);
+    const cab = cloneCab(clone.alias);
+    if (cabs.has(cab) || A.cabOf(cab, true) !== undefined) throw new Error('A field clone would reuse CAB ' + cab);
+    cabs.add(cab);
     const main = parsed.nodes.find(n => !/\.res(S|ource)?$/i.test(n.path));
+    if (!main || parsed.nodes.some(n => n !== main && !n.path.startsWith(main.path + '.'))) {
+      throw new Error('Unexpected archive nodes for ' + clone.original);
+    }
+    // The resource node and its archive: pointer must move with the serialized CAB.
+    const nodeName = n => cab + n.path.slice(main.path.length);
+    const streams = new Map(parsed.nodes.filter(n => n !== main).map(n =>
+      [`archive:/${main.path}/${n.path}`, `archive:/${cab}/${nodeName(n)}`]));
+    const originalMain = payload.subarray(main.offset, main.offset + main.size);
+    const serialized = cloneSerializedFile(A.sf, clone, originalMain, streams);
     const nodes = parsed.nodes.map(n => ({ ...n,
-      path: n === main ? 'CAB-' + cab : n.path,
-      data: n === main ? clone.b.main : payload.subarray(n.offset, n.offset + n.size)
+      path: nodeName(n),
+      data: n === main ? serialized : payload.subarray(n.offset, n.offset + n.size)
     }));
     const blob = unity.build(parsed, cipher, nodes, null, { fast: true });
     const key = addedName(clone.alias, taken, name => fs.existsSync(path.join(
@@ -224,7 +304,9 @@ function stageClones(A, clones, outDir) {
     packRecord.writeUInt32LE(crc, 44);
     suffixes.assets.push(asset);
     suffixes.bundles.push(bundle);
-    suffixes.keys.push(Buffer.from(cab, 'hex'));
+    // The manifest key is two base-38 halves, like the original bundle keys.
+    const bundleKey = addedName('bundle:' + clone.alias, takenKeys, stockKeyExists);
+    suffixes.keys.push(fileKey(bundleKey.name));
     suffixes.packs.push(packRecord);
     // YooAsset looks up the lowercased full path in VString before resolving its manifest ID.
     plan.stringAppends.push({ id, text: clone.alias, hash: String(nativeHash(clone.alias.toLowerCase())) });

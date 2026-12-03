@@ -407,9 +407,6 @@ function unityEuler(t) {
   assert.ok(Math.abs(Math.abs(dot) - 1) < 2e-5, 'Euler conversion '+JSON.stringify([m,rot(t.m_LocalRotation),angles,dot]));
   return asVec(angles);
 }
-function assetBundle(b) {
-  return b.objects.find((o) => o.cls === 142);
-}
 function rig(b) {
   const entity = b.objects.find((o) => o.cls === 114 && o.root.children.some((k) => k.name === 'data' && k.children.some((a) => a.name === 'bone')));
   const t = val(b, entity), byHash = new Map();
@@ -438,13 +435,6 @@ function worlds(r) {
   }
   for (const h of r.byHash.keys()) visit(h);
   return out;
-}
-function rename(b, original, alias, changes) {
-  const o = assetBundle(b), value = val(b, o);
-  const row = value.m_Container.find((r) => r.first.toLowerCase() === original.toLowerCase());
-  assert.ok(row, original);
-  row.first = alias.toLowerCase();
-  changes.set(o.pathId, sf.write(o.root, value));
 }
 function clippedPaths(A, row) {
   const keys = new Set();
@@ -546,7 +536,6 @@ function fieldPose(A, target, field, changedObjects, chosen, log) {
   }
 
   update(proposed.entity,proposed.t);
-  rename(b,target.prefab,alias,changed);
   const prefab = rebuilt(b, sf.withStudioObjects(b.main, changed, added)), reconstructed = rig(prefab);
   const resolved = new Set([...reconstructed.byHash.keys()].map((k)=>hash(reconstructed.name(k))));
   const unresolved = selected.filter(([p])=>!resolved.has(hash(p)));
@@ -587,7 +576,6 @@ function fieldPose(A, target, field, changedObjects, chosen, log) {
       patches.set(o.pathId,A.sf.write(o.root,mesh));
     }
     patches.set(p.pathId,A.sf.write(p.root,tree));
-    rename(old,part,pa,patches);
     parts.push({ original: part, alias: pa,
       b: rebuilt(old, sf.withStudioObjects(old.main, patches)), partId: p.pathId });
   }

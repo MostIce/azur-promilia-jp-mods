@@ -177,7 +177,7 @@ async function prepare({ settings, dir, log, progress = () => {} }) {
   return result(stage.dir, [stage.field, ...custom].filter(Boolean));
 }
 
-const STAGE_VERSION = 6; // field clone stages include native VString hashes
+const STAGE_VERSION = 7; // field clone stages carry their own Unity bundle identities
 const MODBUILD_VERSION = 4; // bump when modbuild.js changes what it builds
 
 const planOf = (d) => {

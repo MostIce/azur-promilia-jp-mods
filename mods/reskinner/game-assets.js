@@ -299,7 +299,7 @@ function open({ modDir, gameDir, light = false }) {
   /** Make sure the CAB index exists (the slow, once-per-game-version step). */
   const index = () => cabOf('cab-00000000000000000000000000000000') === undefined;
 
-  return { gameDir, dataDir, files, manifest, m, manifestFile, paths, text, stringCount: poolInfo.count, bundle, at, read, resolve, stream, tables: openTables, original, backupOf, sf, core, index, hasIndex, packGroups, indexPart, writeIndex, indexFile, bundleCount: m.bundles.count };
+  return { gameDir, dataDir, files, manifest, m, manifestFile, paths, text, stringCount: poolInfo.count, bundle, at, read, resolve, stream, tables: openTables, original, backupOf, sf, core, cabOf, index, hasIndex, packGroups, indexPart, writeIndex, indexFile, bundleCount: m.bundles.count };
 }
 
 /** The hex hash of the first CAB-<hash> file named in a bundle's header, or null. */
