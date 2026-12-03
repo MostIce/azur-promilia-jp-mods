@@ -157,8 +157,7 @@ const isOurs = (rec, sha) => Boolean(rec) && (rec.builtSha === sha || (rec.pendi
  * A build first records every file as pending (saved before any game file is written, so a build
  * that stops part-way is still recognised), then again once the file is written.
  */
-function recordBuilt(state, target, data, original, { pending = false } = {}) {
-  const builtSha = files.sha256(data);
+function recordBuilt(state, target, builtSha, originalSha, { pending = false } = {}) {
   const prev = state.files[target.file];
   let size = null;
   let mtimeMs = null;
@@ -179,7 +178,7 @@ function recordBuilt(state, target, data, original, { pending = false } = {}) {
     backup: backupRel(target),
     hashFile: target.hashFile || null,
     builtSha,
-    originalSha: files.sha256(original),
+    originalSha,
     size,
     mtimeMs,
     ...(pendingFrom ? { pendingFrom } : {}),
@@ -188,13 +187,13 @@ function recordBuilt(state, target, data, original, { pending = false } = {}) {
 
 /** Write a game file (and its .hash file, for a manifest) unless it already has these bytes. */
 function writeGameFile(target, data, log, gameDir) {
-  let cur = null;
+  let unchanged = false;
   try {
-    cur = fs.readFileSync(target.file);
+    unchanged = Buffer.isBuffer(data) ? fs.readFileSync(target.file).equals(data) : files.sha256File(target.file) === data.sha256;
   } catch (e) {
     if (!target.added) throw e; // only an added pack may be new
   }
-  if (cur && cur.equals(data)) return false;
+  if (unchanged) return false;
   log(`Writing ${path.relative(gameDir, target.file)}`);
   files.writeAtomic(target.file, data);
   if (target.hashFile) files.writeAtomic(target.hashFile, md5(data));
@@ -272,15 +271,16 @@ function restoreAll({ dataDir, log = () => {} }) {
  * (a game update replaced it; its record is then dropped).
  */
 function earlierBuilt(dataDir, file, rec) {
-  let cur;
+  let curSha;
   try {
-    cur = fs.readFileSync(file);
+    curSha = files.sha256File(file);
   } catch {
     return null;
   }
-  if (!isOurs(rec, files.sha256(cur))) return null;
-  const saved = fs.readFileSync(path.join(dataDir, rec.backup));
-  if (files.sha256(saved) !== rec.originalSha) throw new Error(`The saved original of ${path.basename(file)} is damaged. To get it back, ${REPAIR_HINT}.`);
+  if (!isOurs(rec, curSha)) return null;
+  const source = path.join(dataDir, rec.backup);
+  const saved = rec.hashFile ? fs.readFileSync(source) : { source, sha256: rec.originalSha };
+  if ((rec.hashFile ? files.sha256(saved) : files.sha256File(source)) !== rec.originalSha) throw new Error(`The saved original of ${path.basename(file)} is damaged. To get it back, ${REPAIR_HINT}.`);
   const target = { file, hashFile: rec.hashFile || null, role: rec.role, pkg: path.basename(path.dirname(rec.backup)), name: path.basename(file), backupName: path.basename(rec.backup) };
   return [target, saved];
 }

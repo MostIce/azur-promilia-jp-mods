@@ -160,55 +160,57 @@ function read(buf, obj) {
 
 /** The bytes of `value` (as read() returns it) serialized with type tree `root`. */
 function write(root, value) {
-  const parts = [];
-  let size = 0;
-  const push = (b) => {
-    parts.push(b);
-    size += b.length;
-  };
-  const pad = () => {
-    const n = align4(size) - size;
-    if (n) push(Buffer.alloc(n));
-  };
+  // Count the bytes first, then write directly into one buffer. Large animation arrays
+  // previously kept a separate Buffer object for every scalar until the object was complete.
+  let out = null;
+  let at = 0;
   const i32 = (n) => {
-    const b = Buffer.alloc(4);
-    b.writeInt32LE(n);
-    return b;
+    if (out) out.writeInt32LE(n, at);
+    at += 4;
+  };
+  const bytes = (v) => {
+    if (out) out.set(v, at);
+    at += v.length;
   };
   function put(node, v) {
     if (node.type === 'string') {
-      const b = Buffer.from(v, 'utf8');
-      push(i32(b.length));
-      push(b);
-      if (node.children[0] && node.children[0].flags & ALIGN) pad();
+      const size = Buffer.byteLength(v, 'utf8');
+      i32(size);
+      if (out) out.write(v, at, size, 'utf8');
+      at += size;
+      if (node.children[0] && node.children[0].flags & ALIGN) at = align4(at);
     } else if (isArray(node)) {
       const arr = node.children[0];
       const el = arr.children[1];
-      push(i32(v.length));
-      if (el.size === 1 && !el.children.length) push(Buffer.from(v));
+      i32(v.length);
+      if (el.size === 1 && !el.children.length) bytes(v);
       else for (const x of v) put(el, x);
-      if (arr.flags & ALIGN) pad();
+      if (arr.flags & ALIGN) at = align4(at);
     } else if (node.type === 'TypelessData') {
-      push(i32(v.length));
-      push(Buffer.from(v));
+      i32(v.length);
+      bytes(v);
     } else if (node.children.length) {
       for (const c of node.children) put(c, v[c.name]);
     } else {
       const s = node.size;
-      const b = Buffer.alloc(Math.max(0, s));
-      const signed = SIGNED.has(node.type);
-      if (node.type === 'float') b.writeFloatLE(v);
-      else if (node.type === 'double') b.writeDoubleLE(v);
-      else if (s === 1) signed ? b.writeInt8(v) : (b[0] = v);
-      else if (s === 2) signed ? b.writeInt16LE(v) : b.writeUInt16LE(v);
-      else if (s === 4) b.writeUInt32LE(v >>> 0);
-      else if (s === 8) signed ? b.writeBigInt64LE(BigInt(v)) : b.writeBigUInt64LE(BigInt(v));
-      push(b);
+      if (out) {
+        const signed = SIGNED.has(node.type);
+        if (node.type === 'float') out.writeFloatLE(v, at);
+        else if (node.type === 'double') out.writeDoubleLE(v, at);
+        else if (s === 1) signed ? out.writeInt8(v, at) : (out[at] = v);
+        else if (s === 2) signed ? out.writeInt16LE(v, at) : out.writeUInt16LE(v, at);
+        else if (s === 4) out.writeUInt32LE(v >>> 0, at);
+        else if (s === 8) signed ? out.writeBigInt64LE(BigInt(v), at) : out.writeBigUInt64LE(BigInt(v), at);
+      }
+      at += Math.max(0, s);
     }
-    if (node.flags & ALIGN) pad();
+    if (node.flags & ALIGN) at = align4(at);
   }
   put(root, value);
-  return Buffer.concat(parts, size);
+  out = Buffer.alloc(at);
+  at = 0;
+  put(root, value);
+  return out;
 }
 
 /** A copy of the file with the objects in `changed` (pathId -> bytes) replaced; later objects move (8-byte aligned). */

@@ -186,9 +186,11 @@ async function applyStage(stageDir, outputs, ctx) {
   let records = 0;
   for (const f of list) {
     if (f.folder === 'ManifestFiles' && f.name.endsWith('.hash')) continue; // written with its manifest
-    const data = fs.readFileSync(path.join(stageDir, f.path));
-    if (files.sha256(data) !== f.sha256_new) throw new Error(`The staged file ${f.name} is damaged. Apply changes again.`);
+    const source = path.join(stageDir, f.path);
+    const damaged = () => new Error(`The staged file ${f.name} is damaged. Apply changes again.`);
     if (f.folder === 'ManifestFiles' && f.name.endsWith('.bytes')) {
+      const data = fs.readFileSync(source);
+      if (files.sha256(data) !== f.sha256_new) throw damaged();
       const out = await manifestOutput(outputs, f.pkg, ctx);
       if (out[0].file !== f.file || files.sha256(out[2]) !== f.sha256_original) throw stale(f.name);
       const merged = manifest.withChangesOf(out[1], out[2], data);
@@ -196,17 +198,19 @@ async function applyStage(stageDir, outputs, ctx) {
       out[3] = true;
       records += merged.records;
     } else if (f.folder === 'BundleFiles' && f.name.endsWith('.r')) {
+      if (files.sha256File(source) !== f.sha256_new) throw damaged();
+      const data = { source, sha256: f.sha256_new };
       if (outputs.some(([t]) => t.file === f.file)) throw new Error(`${f.name} is changed by two mods at once (a staged model and another edit).`);
       if (f.added) {
         // a new pack (a changed copy of one the game installed in StreamingAssets, which the
         // official launcher checks): it goes in the download cache under its own name, which the
         // staged manifest gives the pack. It is deleted when no build uses it any more.
         const rec = ctx.state.files[f.file];
-        let cur = null;
+        let curSha = null;
         try {
-          cur = fs.readFileSync(f.file);
+          curSha = files.sha256File(f.file);
         } catch {}
-        if (cur && files.sha256(cur) !== f.sha256_new && !(rec && rec.added && originals.isOurs(rec, files.sha256(cur)))) throw new Error(`${f.name} is already in the game's download cache, so the mods cannot add it.`);
+        if (curSha && curSha !== f.sha256_new && !(rec && rec.added && originals.isOurs(rec, curSha))) throw new Error(`${f.name} is already in the game's download cache, so the mods cannot add it.`);
         const merged = manifest.parse((await manifestOutput(outputs, f.pkg, ctx))[1]);
         if (!manifest.packs(merged).some((x) => `${x.name}.r` === f.name)) throw stale(f.name);
         outputs.push([{ file: f.file, pkg: f.pkg, name: f.name, role: ADDED, added: true, replaces: typeof f.replaces === 'string' ? f.replaces : null }, data, null, true]);
@@ -218,8 +222,9 @@ async function applyStage(stageDir, outputs, ctx) {
       if (!p) throw stale(f.name);
       const target = originals.packTarget({ ...p, file: f.file, pkg: f.pkg, role: STAGED });
       const original = await originals.originalOf(target, ctx.dataDir, ctx.state, ctx.log);
-      if (files.sha256(original) !== f.sha256_original) throw stale(f.name);
-      outputs.push([target, data, original, true]);
+      const originalSha = files.sha256(original);
+      if (originalSha !== f.sha256_original) throw stale(f.name);
+      outputs.push([target, data, originalSha, true]);
       packCount++;
     } else {
       throw new Error(`The staged file ${f.path} is not a pack or manifest the mods can write.`);
@@ -361,7 +366,7 @@ async function build(opts) {
     plans.push({ mod, edits });
   }
 
-  // [target, bytes, original, built]
+  // [target, bytes or file source, original bytes or SHA-256, built]
   const outputs = [[g.poolT, g.poolOriginal, g.poolOriginal, false]];
   if (g.labelsT) outputs.push([g.labelsT, g.labelsOriginal, g.labelsOriginal, false], [g.manifestT, g.manifestOriginal, g.manifestOriginal, false]);
 
@@ -452,20 +457,27 @@ async function build(opts) {
   for (const [file, rec] of Object.entries(state.files)) {
     if ((rec.role !== STAGED && rec.role !== 'manifest') || outputs.some(([t]) => t.file === file)) continue;
     const back = originals.earlierBuilt(dataDir, file, rec);
-    if (back) outputs.push([back[0], back[1], back[1], false]);
+    if (back) outputs.push([back[0], back[1], null, false]);
   }
 
   progress(0.85, 'Writing the game files');
   // Journal first: every file this build writes is recorded before any is written, so a build that
   // stops part-way is recognised as ours (and its originals are never taken from it).
-  for (const [target, data, original, built] of outputs) if (built) originals.recordBuilt(state, target, data, original, { pending: true });
+  for (const [target, data, original, built] of outputs) {
+    if (!built) continue;
+    const builtSha = Buffer.isBuffer(data) ? files.sha256(data) : data.sha256;
+    const originalSha = Buffer.isBuffer(original) ? files.sha256(original) : original;
+    originals.recordBuilt(state, target, builtSha, originalSha, { pending: true });
+  }
   originals.saveState(dataDir, state);
   // packs before manifests: a manifest never names a pack that is not written yet
   const order = [...outputs].sort((a, b) => (a[0].role === 'manifest') - (b[0].role === 'manifest'));
-  for (const [target, data, original, built] of order) {
+  for (const [target, data, , built] of order) {
     originals.writeGameFile(target, data, log, gameDir);
-    if (built) originals.recordBuilt(state, target, data, original);
-    else delete state.files[target.file];
+    if (built) {
+      const { builtSha, originalSha } = state.files[target.file];
+      originals.recordBuilt(state, target, builtSha, originalSha);
+    } else delete state.files[target.file];
   }
   // Packs an earlier build added that this one does not use: deleted, now that the manifests
   // written above no longer name them (one that changed since is left alone).

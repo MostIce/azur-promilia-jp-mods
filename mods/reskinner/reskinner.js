@@ -76,23 +76,22 @@ function work(dir, job, data, log = () => {}, queued = true) {
       if (!gameDir) throw new Error('The game folder is not known yet. Start the launcher once with the game installed.');
       const { Worker } = require('worker_threads');
       const w = new Worker(path.join(dir, 'worker.js'), { workerData: { job, modDir, gameDir, ...data } });
-      let settled = false;
-      const done = (fn, value) => {
-        if (settled) return;
-        settled = true;
-        fn(value);
-      };
+      let result, error;
       w.on('message', (m) => {
         if (m.log) log(m.log);
-        if (m.done !== undefined) done(resolve, m.done);
+        if (m.done !== undefined) result = m.done;
         if (m.error) {
           if (m.stack) log(`Reskinner ${job}: ${m.stack}`);
-          done(reject, new Error(m.error));
+          error = new Error(m.error);
         }
       });
-      w.on('error', (e) => done(reject, e));
-      // an exit before { done } or { error } (even a clean one) ends the job
-      w.on('exit', (code) => done(reject, new Error(`The Reskinner stopped unexpectedly (${code}).`)));
+      w.on('error', (e) => { error = e; });
+      // The next job shares this process's address space. Wait for this worker's isolate to exit.
+      w.on('exit', (code) => {
+        if (error) reject(error);
+        else if (code !== 0 || result === undefined) reject(new Error(`The Reskinner stopped unexpectedly (${code}).`));
+        else resolve(result);
+      });
     });
   if (!queued) return run();
   const p = queue.then(run, run);
