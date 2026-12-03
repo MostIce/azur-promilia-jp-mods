@@ -340,6 +340,12 @@ const HEIGHTS = path.join(__dirname, 'editor', 'src', 'ap_modding', 'data', 'cha
  * i.e. their own vertices (height = top - bottom, floor = bottom). Returns 'listed', 'kept',
  * 'measured' or why it could not.
  */
+/** Whether a height-models.json `game` key names the game build `A` was opened from. */
+function sameHeightBuild(A, game) {
+  return game != null && (String(game) === String(A.m.build) ||
+    (A.manifestFile != null && String(game) === path.basename(A.manifestFile, '.bytes')));
+}
+
 function ensureHeight(A, parts, file, row) {
   const listed = JSON.parse(fs.readFileSync(HEIGHTS, 'utf8')).models;
   if (listed.some((r) => r.id === row.modelId && r.skin === row.skin)) return 'listed';
@@ -347,7 +353,11 @@ function ensureHeight(A, parts, file, row) {
   try {
     saved = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {}
-  if (saved.game !== row.build) saved = { game: row.build, models: [] };
+  // keyed by the manifest's build (what the builder checks); files from before this used the
+  // manifest's file name, which names the same build only when it is this game's manifest
+  if (!sameHeightBuild(A, saved.game)) saved = { models: [] };
+  saved.game = String(A.m.build);
+  if (!Array.isArray(saved.models)) saved.models = [];
   if (saved.models.some((r) => r.id === row.modelId && r.skin === row.skin)) return 'kept';
   let lo = Infinity;
   let hi = -Infinity;
@@ -380,4 +390,4 @@ function ensureHeight(A, parts, file, row) {
   return 'measured';
 }
 
-module.exports = { motions, motionClips, bindings, writeBindings, ensureHeight, MOTION_CLIPS };
+module.exports = { motions, motionClips, bindings, writeBindings, ensureHeight, sameHeightBuild, MOTION_CLIPS };

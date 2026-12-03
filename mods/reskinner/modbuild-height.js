@@ -20,6 +20,8 @@ const nonneutral = (p) => controlNames.some((k) => different(p[k]));
 const factorVector = (f) => Array.isArray(f) ? f : [f, f, f];
 const key = ({ b, obj }) => b.id + ':' + obj.pathId;
 const scaleVector = (v, f) => asVec(vec(v).map((n, i) => n * f[i]));
+// a measured row's prefab is written without the Assets/ResourcesAssets/ prefix (reskinner.js heightRow)
+const prefabPath = (p) => (p && !p.startsWith('Assets/') ? 'Assets/ResourcesAssets/' + p : p);
 
 function validate(builder) {
   const { character_height: spec, parts } = builder.mod;
@@ -32,7 +34,7 @@ function validate(builder) {
     const file = path.join(builder.A.dataDir, 'reskinner', 'editor', 'height-models.json');
     try {
       const extra = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (String(extra.game) === String(builder.A.m.build) && Array.isArray(extra.models)) row = extra.models.find(matches);
+      if (require('./editor-data').sameHeightBuild(builder.A, extra.game) && Array.isArray(extra.models)) row = extra.models.find(matches);
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
@@ -69,7 +71,7 @@ function share(builder, owners) {
   if (!spec) return;
   const { cid, row, scale, proportions } = spec;
   const name = require('path').basename(builder.dir);
-  const mine = row.prefab;
+  const mine = prefabPath(row.prefab);
   let owner = owners.get(cid);
   if (!owner) {
     owner = { name, scale, proportions, prefabs: new Set(), all: false };
@@ -345,7 +347,7 @@ function apply(builder) {
   }
   if (builder.skipHeight) return;
   const pattern = new RegExp('/pre_1_' + row.body + '_' + cid + '(?:_[a-zA-Z0-9]+)*\\.prefab$');
-  const paths = row.prefab ? [row.prefab] : [...builder.A.paths.keys()].filter((path) =>
+  const paths = row.prefab ? [prefabPath(row.prefab)] : [...builder.A.paths.keys()].filter((path) =>
     path.startsWith('Assets/ResourcesAssets/Character/Prefab/') && pattern.test(path)).sort();
   if (!paths.length) throw new Error('Missing character prefab for ' + cid);
   const targets = paths.filter((path) => !builder.skipPrefabs?.has(path)).map((path) => modelTarget(builder, path));
