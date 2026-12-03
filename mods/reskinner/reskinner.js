@@ -177,7 +177,7 @@ async function prepare({ settings, dir, log, progress = () => {} }) {
   return result(stage.dir, [stage.field, ...custom].filter(Boolean));
 }
 
-const STAGE_VERSION = 5; // bump when build.js or presentation.js change what they stage
+const STAGE_VERSION = 6; // field clone stages include native VString hashes
 const MODBUILD_VERSION = 4; // bump when modbuild.js changes what it builds
 
 const planOf = (d) => {

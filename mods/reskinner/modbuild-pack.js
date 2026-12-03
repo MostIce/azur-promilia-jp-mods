@@ -167,6 +167,7 @@ function stageClones(A, clones, outDir) {
   const { outDir: folder, plan, put } = stageOutput(A, outDir);
   const { m, manifest } = A;
   const unity = A.core('formats/unitycn-bundle');
+  const { nativeHash } = A.core('formats/string-pool');
   const suffixes = { assets: [], bundles: [], keys: [], packs: [] };
   plan.stringAppends = [];
   const wanted = new Set(clones.map(c => c.original));
@@ -225,7 +226,8 @@ function stageClones(A, clones, outDir) {
     suffixes.bundles.push(bundle);
     suffixes.keys.push(Buffer.from(cab, 'hex'));
     suffixes.packs.push(packRecord);
-    plan.stringAppends.push({ id, text: clone.alias });
+    // YooAsset looks up the lowercased full path in VString before resolving its manifest ID.
+    plan.stringAppends.push({ id, text: clone.alias, hash: String(nativeHash(clone.alias.toLowerCase())) });
     put(A.files.cachePath(A.gameDir, 'default_package', key.name), null, blob);
   }
   put(A.manifestFile, m.buf, manifest.append(m, suffixes));

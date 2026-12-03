@@ -135,8 +135,11 @@ function stage(A, { reskins, rows, outDir, clonePaths = new Map() }) {
   const manifestNew = manifest.withBundle(m, bundles[0].id, { size: packed.length, crc, offset: 0 }, packed.length, crc);
 
   const plan = { files: [], strings };
-  // The mmap table embeds these IDs, so Apply must allocate them at the staged offsets.
-  if (modelStrings.size) plan.stringAppends = [...modelStrings].map(([text, id]) => ({ id, text, fixed: true }));
+  // The mmap table embeds these IDs and hashes its model strings with their original casing.
+  if (modelStrings.size) {
+    const { nativeHash } = A.core('formats/string-pool');
+    plan.stringAppends = [...modelStrings].map(([text, id]) => ({ id, text, hash: String(nativeHash(text)), fixed: true }));
+  }
   const put = (file, before, after) => {
     const rel = path.relative(A.gameDir, file).split(path.sep).join('/');
     const to = path.join(outDir, ...rel.split('/'));
