@@ -442,7 +442,46 @@ function springWeights(A, rest, copy, fieldCloth, mod, dir, log) {
 }
 
 
-function fieldPhysics(A, copy, target, field, dir, log) {
+// The prefab's renderers already carry a bone palette even though the part mesh
+// itself is equipped later. Give each new spring slot a local Transform and
+// extend the serialized renderer palette in the same order as the part mesh.
+function bindSpringRenderers(A, b, r, worn, clothEntry, newId, save, added) {
+  const carriers = new Map();
+  for (const mesh of worn.meshDatas) {
+    for (const bone of mesh.bones) {
+      if (r.byHash.has(bone.boneHash) || carriers.has(bone.boneHash)) continue;
+      const parent = r.byHash.get(bone.parentHash);
+      if (!parent) throw new Error('Missing spring transform parent for ' + bone.boneName);
+      const transform = ptr(newId()), gameObject = ptr(newId());
+      const local = {
+        ...parent.local, m_GameObject: gameObject, m_Father: ptr(parent.obj.pathId), m_Children: [],
+        m_LocalPosition: bone.localPosition, m_LocalRotation: nullRotation(), m_LocalScale: bone.localScale,
+      };
+      const go = { ...parent.go, m_Name: bone.boneName, m_Component: [{ component: transform }] };
+      added.push({ templatePathId: parent.obj.pathId, pathId: transform.m_PathID, data: A.sf.write(parent.obj.root, local) },
+        { templatePathId: parent.goObj.pathId, pathId: gameObject.m_PathID, data: A.sf.write(parent.goObj.root, go) });
+      parent.local.m_Children.push(transform);
+      save(parent.obj, parent.local);
+      r.t.data.bone.boneMap.m_entries.push({ isBaseBone: 0, transform, isSkinBone: 0,
+        nameHash: bone.boneHash, parentHash: bone.parentHash });
+      carriers.set(bone.boneHash, transform);
+    }
+  }
+  for (const { renderer, name } of clothEntry.renderers) {
+    const mesh = worn.meshDatas.find(m => m.meshName === name);
+    if (!mesh || !mesh.useBoneHashes.some(h => carriers.has(h))) continue;
+    const object = objAt(b, renderer.m_PathID), current = val(b, object);
+    current.m_Bones = mesh.useBoneHashes.map(h => {
+      const transform = carriers.get(h) || r.byHash.get(h)?.entry.transform;
+      if (!transform) throw new Error('Missing renderer transform for ' + name + ' bone ' + h);
+      return transform;
+    });
+    save(object, current);
+  }
+  return carriers.size;
+}
+
+function fieldPhysics(A, copy, target, field, dir, log, { full = true } = {}) {
  const name = target.variant;
  const source = A.at(field.prefab), b = copy.prefab.b;
  const ab = (r,p) => A.resolve(r.b,p,{ readOnly: true });
@@ -457,7 +496,7 @@ function fieldPhysics(A, copy, target, field, dir, log) {
  };
  const r = rig(b), f = rig(source), w1 = worlds(r), w0 = worlds(f);
  const mod = dir ? JSON.parse(fs.readFileSync(path.join(dir, 'mod.json'), 'utf8')) : { edits: [] };
- const changed=new Map(), add=[], used=new Set(b.objects.map(x=>x.pathId));
+ const changed=new Map(), add=[], local=[], used=new Set(b.objects.map(x=>x.pathId));
  const newId=()=>{let x=-100n;while(used.has(String(x)))x--;used.add(String(x));return String(x);};
  const save=(o,v)=>changed.set(o.pathId,A.sf.write(o.root,v));
  const donorPhysics=f.t.data.magicaCloth2, targetPhysics=r.t.data.magicaCloth2;
@@ -473,7 +512,7 @@ function fieldPhysics(A, copy, target, field, dir, log) {
    assert.equal(i+1,v.m_Script.m_FileID,'script file number differs');
  };
  const colliders=new Map(), colliderSources=new Map(), colliderAliases = new Map();
- for(const ent of donorPhysics.colliderMap.m_entries){
+ for(const ent of full ? donorPhysics.colliderMap.m_entries : []){
    const o=ab({b:source},ent.component), v=read(o);
    const go=ab(o,v.m_GameObject), g=read(go), t=ab(go,g.m_Component[0].component), value=read(t);
    const parent=[...f.byHash].find(([,x])=>x.obj.pathId===value.m_Father.m_PathID)?.[0];
@@ -499,10 +538,14 @@ function fieldPhysics(A, copy, target, field, dir, log) {
    assert.ok(components.length);
    const dst=read(h), id=newId();
    xref(h,dst);
-   dst.m_Name='apfield_'+kind+'_'+name;
-   dst.magicaCloth2ComponentDatas=components.map(ptr);
-   add.push({from:h,id,value:dst});
    const partName=r.t.data.part.avatarPartMap.m_entries.find(p=>p.partName.includes('_'+kind+'_')).partName;
+   dst.m_Name='apfield_'+kind+'_'+name;
+   dst.partName=partName;
+   dst.magicaCloth2ComponentDatas=components.map(ptr);
+   // The clone supplies live scene colliders through the prefab collider map.
+   // The donor holder's collider recipes use the donor's external file slots.
+   for (const key of ['magicaCapsuleColliderDatas', 'magicaSphereColliderDatas', 'magicaPlaneColliderDatas']) dst[key] = [];
+   add.push({from:h,id,value:dst});
    targetPhysics.clothPartMap.m_entries.push({avatar:ptr(r.entity.pathId),partName,magicaCloth2Asset:ptr(id)});
  };
  const component=(from,v,label)=>{
@@ -515,7 +558,7 @@ function fieldPhysics(A, copy, target, field, dir, log) {
    return id;
  };
  // Borrow a bone-cloth group only if it can resolve on the cloned hair rig.
- const hair=ref(field,'hair'), hi=[];
+ const hair=full ? ref(field,'hair') : null, hi=[];
  for(const [i,p] of (hair ? read(hair).magicaCloth2ComponentDatas : []).entries()){
    const rr=ab(hair,p), c=read(rr), used=new Set(c.useTranHashList), roots=new Set(c.rootTranHashList);
    if(c.clothType!==1||c.useTranHashList.some(h=>!r.byHash.has(h)))continue;
@@ -538,16 +581,18 @@ function fieldPhysics(A, copy, target, field, dir, log) {
 
  const cloth = ref(field, 'cloth');
  if (!cloth) throw new Error(field.variant + ' has no field cloth physics template.');
- const sources = read(cloth).magicaCloth2ComponentDatas.map(p => ab(cloth, p)).filter(Boolean);
+ const sources = full ? read(cloth).magicaCloth2ComponentDatas.map(p => ab(cloth, p)).filter(Boolean) : [];
  const fallback = sources.find(o => read(o).clothType === 1 && read(o).m_Name.endsWith('_QZ'));
  const springs = springWeights(A, r, copy, cloth, mod, dir, log);
  const ci = springs.map(({ from, value }, i) => component(from, value, 'spring' + i));
  const descriptor = copy.parts.find(c => c.original.includes('_cloth_'));
  const cb = descriptor.b, worn = val(cb, objAt(cb, descriptor.partId));
+ const clothEntry = r.t.data.part.avatarPartMap.m_entries.find(p => p.partName === worn.partName);
+ const carrierCount = bindSpringRenderers(A, b, r, worn, clothEntry, newId, save, local);
  // An edit can leave the skin and bone list intact while clearing the triangles.
  // Generate secondary motion from weights on surviving faces.
  const influenced=new Set();
- for(const md of worn.meshDatas){
+ for(const md of fallback ? worn.meshDatas : []){
    const mesh=val(cb,objAt(cb,md.mesh.m_PathID)), l=new Layout(mesh), wg=l.channel(12)?weights(l):null,ix=l.channel(13);
    if(!wg||!ix)continue;
    const active=new Set(triangles(mesh).filter(([a,b,c])=>a!==b&&a!==c&&b!==c).flat());
@@ -579,7 +624,8 @@ function fieldPhysics(A, copy, target, field, dir, log) {
  }
  holderOf(cloth,'cloth',ci);
  save(r.entity,r.t);
- const main=A.sf.withForeignObjects(b.main,changed,add), clone=rebuilt(b,main), test=rig(clone).t.data.magicaCloth2;
+ const withBones = A.sf.withStudioObjects(b.main, changed, local);
+ const main=A.sf.withForeignObjects(withBones,new Map(),add), clone=rebuilt(b,main), test=rig(clone).t.data.magicaCloth2;
  const builtColl=new Set(test.colliderMap.m_entries.map(x=>x.nameHash));
  for(const ent of test.colliderMap.m_entries){
    const o=objAt(clone,ent.component.m_PathID), c=val(clone,o), go=val(clone,objAt(clone,c.m_GameObject.m_PathID));
@@ -596,8 +642,48 @@ function fieldPhysics(A, copy, target, field, dir, log) {
    }
  }
  copy.prefab.b = clone;
- log(name + ': ' + hi.length + ' hair groups, ' + ci.length + ' cloth groups and ' + colliders.size + ' colliders');
+ validateFieldPhysics(A, clone, add);
+ log(name + ': ' + carrierCount + ' spring transforms, ' + hi.length + ' hair groups, ' + ci.length + ' cloth/spring groups and ' + colliders.size + ' colliders');
 
+}
+
+function validateFieldPhysics(A, clone, added) {
+  const { t, byHash } = rig(clone);
+  const { colliderMap, clothPartMap } = t.data.magicaCloth2;
+  const colliderIds = new Set(colliderMap.m_entries.map(e => e.nameHash));
+  const templates = new Map(added.map(({ id, from }) => [id, from]));
+  const fail = (where, detail) => { throw new Error('Field clone physics ' + where + ': ' + detail); };
+  if (colliderIds.size !== colliderMap.m_entries.length) fail('collider map', 'duplicate collider hash');
+  for (const entry of clothPartMap.m_entries) {
+    const holderRef = A.resolve(clone, entry.magicaCloth2Asset, { readOnly: true });
+    if (!holderRef) fail(entry.partName, 'unresolved MagicaCloth2 holder');
+    const holder = datum(holderRef);
+    if (holder.partName !== entry.partName) fail(entry.partName, 'holder names part ' + holder.partName);
+    for (const p of holder.magicaCloth2ComponentDatas) {
+      const ref = A.resolve(holderRef.b, p, { readOnly: true });
+      const template = templates.get(p.m_PathID);
+      if (!ref || !template) fail(entry.partName, 'unresolved component or field template ' + p.m_PathID);
+      const data = datum(ref), original = datum(template), name = data.m_Name;
+      if (data.clothType !== original.clothType || data.clothSerializeData.clothType !== original.clothSerializeData.clothType) {
+        fail(name, 'cloth type differs from the field template');
+      }
+      for (const sample of [original, data]) {
+        const length = sample.useTranHashList.length;
+        for (const field of ['useTranPosList', 'useTranQuaList', 'useTranScaleList']) {
+          if (sample[field].length !== length) fail(name, field + ' length differs from useTranHashList');
+        }
+        const selection = sample.selectionData;
+        if (selection.positions.length !== length || selection.attributes.length !== length) {
+          fail(name, 'selection arrays differ in length from useTranHashList');
+        }
+      }
+      const used = new Set(data.useTranHashList);
+      if (used.size !== data.useTranHashList.length) fail(name, 'duplicate transform hash');
+      for (const h of used) if (!byHash.has(h)) fail(name, 'unresolved transform hash ' + h);
+      for (const h of data.rootTranHashList) if (!used.has(h)) fail(name, 'root hash ' + h + ' is outside the transform list');
+      for (const h of data.colliderHashList) if (!colliderIds.has(h)) fail(name, 'unresolved collider hash ' + h);
+    }
+  }
 }
 
 module.exports = { clothComponents, jiggleEntries, skin, apply, skirt, fieldPhysics };

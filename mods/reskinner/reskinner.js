@@ -116,6 +116,17 @@ async function catalogOf(dir, log) {
 
 // ---------------------------------------------------------------- building
 
+function readFieldCloneLevel(own, log) {
+  try {
+    const config = JSON.parse(fs.readFileSync(path.join(own, 'field-clone.json'), 'utf8').replace(/^\uFEFF/, ''));
+    if (['copy', 'rebind', 'jiggle', 'full'].includes(config?.level)) return config.level;
+  } catch (e) {
+    if (e.code === 'ENOENT') return 'full';
+  }
+  log('Reskinner: invalid field-clone.json. Using level full.');
+  return 'full';
+}
+
 /**
  * Before a build: stage the unit table with the reskins (data\reskinner\stage). A launcher or game
  * start with the same reskins and game reuses the staged files.
@@ -138,12 +149,14 @@ async function prepare({ settings, dir, log, progress = () => {} }) {
     if (variant !== character && target?.kind === 'dorm-special') fieldOutfits.set(variant, exportsByVariant.get(variant));
   }
   const regular = customDirs.filter(d => !fieldOutfits.has(path.basename(path.dirname(path.dirname(d)))));
+  const fieldLevel = fieldOutfits.size ? readFieldCloneLevel(own, log) : null;
+  if (fieldLevel) log(`Reskinner: pajama field copies at level ${fieldLevel}`);
   const out = path.join(own, 'stage');
   const fieldStage = path.join(own, 'stage-field');
   const lastFile = path.join(own, 'last-stage.json');
   const game = gameKey(modDir, gameDir);
   const fieldKey = [...fieldOutfits].map(([variant, dir]) => [variant, dir && folderDigest(dir)]);
-  const key = JSON.stringify([list.map((r) => [r.character, r.outfit]), game, CATALOG_VERSION, STAGE_VERSION, MODBUILD_VERSION, fieldKey]);
+  const key = JSON.stringify([list.map((r) => [r.character, r.outfit]), game, CATALOG_VERSION, STAGE_VERSION, MODBUILD_VERSION, fieldLevel, fieldKey]);
   const result = (stage, custom) => {
     const dirs = [stage, ...custom].filter(Boolean);
     return dirs.length ? { inputs: { stage, custom }, fingerprint: sha(JSON.stringify(dirs.map(planOf))) } : {};
@@ -160,7 +173,7 @@ async function prepare({ settings, dir, log, progress = () => {} }) {
   if (!stage) {
     progress('preparing the reskins', 0);
     const started = Date.now();
-    const r = await work(dir, 'stage', { reskins: list, rows, out, fieldStage, fieldOutfits: [...fieldOutfits] }, log);
+    const r = await work(dir, 'stage', { reskins: list, rows, out, fieldStage, fieldLevel, fieldOutfits: [...fieldOutfits] }, log);
     stage = { dir: r.stage ? out : null, field: r.fieldStage };
     fs.writeFileSync(lastFile, JSON.stringify({ key, plan: stage.dir && planOf(out), fieldPlan: stage.field && planOf(fieldStage) }));
     if (stage.field) log(`Reskinner: built ${[...fieldOutfits.keys()].join(' + ')} into the game files in ${((Date.now() - started) / 1000).toFixed(1)} s.`);
@@ -177,7 +190,7 @@ async function prepare({ settings, dir, log, progress = () => {} }) {
   return result(stage.dir, [stage.field, ...custom].filter(Boolean));
 }
 
-const STAGE_VERSION = 7; // field clone stages carry their own Unity bundle identities
+const STAGE_VERSION = 8; // field clone levels and serialized validation
 const MODBUILD_VERSION = 4; // bump when modbuild.js changes what it builds
 
 const planOf = (d) => {

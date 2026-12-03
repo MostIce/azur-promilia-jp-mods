@@ -91,6 +91,31 @@ function weights(layout) {
   };
 }
 
+function validateSkin(tree, vertexData, fail) {
+  const count = tree.m_BindPose.length;
+  if (tree.m_BoneNameHashes.length !== count || tree.m_BonesAABB.length !== count) {
+    fail('bindposes, bone hashes and bone bounds have different lengths');
+  }
+  const channels = tree.m_VertexData.m_Channels;
+  if (!((channels[13]?.dimension || 0) & 15)) {
+    if ((channels[12]?.dimension || 0) & 15) fail('blend weights have no bone-index channel');
+    return count;
+  }
+  const layout = new Layout(tree, vertexData);
+  const indices = layout.channel(13), blend = layout.channel(12) ? weights(layout) : null;
+  if (blend && blend.dims !== indices.dims) fail('blend weight and index channels have different dimensions');
+  for (let i = 0; i < layout.n; i++) {
+    for (let j = 0; j < indices.dims; j++) {
+      const slot = indices.read(i, j);
+      if (!Number.isInteger(slot) || slot < 0 || slot >= count) {
+        fail(`vertex ${i} bone index ${slot} is outside the ${count}-slot palette`);
+      }
+    }
+    if (blend && blend.row(i).some(w => !Number.isFinite(w) || w < 0)) fail('invalid blend weight at vertex ' + i);
+  }
+  return count;
+}
+
 function triangles(tree) {
   const size = tree.m_IndexFormat === 0 ? 2 : 4;
   const raw = Buffer.from(tree.m_IndexBuffer);
@@ -223,4 +248,4 @@ function removeTriangles(tree, layout, bones, keyword) {
   return count;
 }
 
-module.exports = { Layout, weights, triangles, smoothNormals, shape, refreshBoneBounds, removeTriangles };
+module.exports = { Layout, weights, validateSkin, triangles, smoothNormals, shape, refreshBoneBounds, removeTriangles };

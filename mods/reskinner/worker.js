@@ -221,8 +221,12 @@ if (workerData.job === 'previews') {
       const field = build.fieldDefault(d.rows, target);
       if (!field) throw new Error('No compatible field rig for ' + target.label);
       const changed = dir ? require('./modbuild').build(A, [dir], { objectsOnly: true, log }).changed : new Map();
-      const copy = require('./modbuild-height').fieldPose(A, target, field, changed, chosen, log);
-      require('./modbuild-physics').fieldPhysics(A, copy, target, field, dir, log);
+      const { fieldPose, validateFieldClone } = require('./modbuild-height');
+      const copy = fieldPose(A, target, field, changed, chosen, log, { rebind: d.fieldLevel !== 'copy' });
+      if (d.fieldLevel === 'jiggle' || d.fieldLevel === 'full') {
+        require('./modbuild-physics').fieldPhysics(A, copy, target, field, dir, log, { full: d.fieldLevel === 'full' });
+      }
+      validateFieldClone(A, copy, target.variant, log);
       clonePaths.set(variant, copy.prefab.alias);
       clones.push(copy.prefab, ...copy.parts);
     }

@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const catalog = require('./editor/src/ap_modding/data/character_heights.json');
 const { asVec, vec, hash, boneWorld, bonePaths, inverse, mul, transform, norm } = require('./modbuild-math');
-const { weights } = require('./modbuild-mesh');
+const { weights, validateSkin } = require('./modbuild-mesh');
 
 const limits = {
   body_width: [0.70, 1.30], body_depth: [0.70, 1.30], head_size: [0.75, 1.25],
@@ -416,8 +416,16 @@ function rig(b) {
     byHash.set(entry.nameHash, { entry, obj, local, goObj, go });
   }
   function name(h) {
-    const r = byHash.get(h);
-    return r.entry.parentHash && byHash.has(r.entry.parentHash) ? name(r.entry.parentHash) + '/' + r.go.m_Name : r.go.m_Name;
+    const names = [], seen = new Set();
+    for (let current = h; byHash.has(current);) {
+      if (seen.has(current)) throw new Error('Cycle in field clone bone map at hash ' + current);
+      seen.add(current);
+      const bone = byHash.get(current);
+      names.push(bone.go.m_Name);
+      current = bone.entry.parentHash;
+      if (!current) break;
+    }
+    return names.reverse().join('/');
   }
   const byPath = new Map([...byHash.keys()].map((h) => [name(h), byHash.get(h)]));
   return { entity, t, byPath, byHash, name };
@@ -451,13 +459,7 @@ function rebuilt(b, main) {
   return { ...b, main, objects, byId: new Map(objects.map((o) => [o.pathId, o])) };
 }
 
-function fieldPose(A, target, field, changedObjects, chosen, log) {
-  const get = (asset) => {
-    const original = A.at(asset);
-    const patch = changedObjects.get(original.id);
-    return patch ? rebuilt(original, sf.withStudioObjects(original.main, patch.objects, patch.added)) : original;
-  };
-  const b = get(target.prefab);
+function rebindRig(A, b, field, name, log) {
   const fieldRig = rig(A.at(field.prefab));
   const native = rig(b), proposed = rig(b), nativeWorld = worlds(native);
   const changed = new Map(), added = [], keys = clippedPaths(A, field);
@@ -510,6 +512,57 @@ function fieldPose(A, target, field, changedObjects, chosen, log) {
     enlisted.push([go.m_Name,helpers.length]);
   }
   const newWorld = worlds(proposed);
+  update(proposed.entity, proposed.t);
+  const prefab = rebuilt(b, sf.withStudioObjects(b.main, changed, added)), reconstructed = rig(prefab);
+  const resolved = new Set([...reconstructed.byHash.keys()].map((k)=>hash(reconstructed.name(k))));
+  const unresolved = selected.filter(([p])=>!resolved.has(hash(p)));
+  assert.deepEqual(unresolved, []);
+  log(name + ': rebound ' + selected.length + ' animated paths and added ' + enlisted.length + ' joints');
+  return { prefab, native, proposed, nativeWorld, newWorld };
+}
+
+function rebindMeshes(A, old, tree, patches, { native, proposed, nativeWorld, newWorld }) {
+  for(const md of tree.meshDatas){
+    assert.equal(md.mesh.m_FileID, 0,'meshes must be local');
+    const o = objAt(old,md.mesh.m_PathID), mesh = val(old,o), before=mesh.m_BindPose.map(matFrom);
+    assert.equal(md.useBoneHashes.length,before.length);
+    for(let i=0;i<before.length;i++){
+      const h=md.useBoneHashes[i];
+      assert.equal(mesh.m_BoneNameHashes[i],hash(native.name(h)));
+      mesh.m_BindPose[i]=matTo(mul(inverse(newWorld.get(h)),mul(nativeWorld.get(h),before[i])));
+      mesh.m_BoneNameHashes[i]=hash(proposed.name(h));
+    }
+    const present = new Set(md.bones.map(b=>b.boneHash));
+    for(const d of md.bones){
+      const r=proposed.byHash.get(d.boneHash);
+      d.parentHash=r.entry.parentHash;
+      d.localPosition=r.local.m_LocalPosition;
+      d.localScale=r.local.m_LocalScale;
+      d.localEulerAngles=unityEuler(r.local);
+    }
+    for(const d of md.bones.slice()){
+      for(let p=d.parentHash;p&&proposed.byHash.has(p)&&!present.has(p);) {
+        const r=proposed.byHash.get(p);
+        md.bones.push({boneName:r.go.m_Name,boneHash:p,parentHash:r.entry.parentHash,
+          localEulerAngles:unityEuler(r.local),localPosition:r.local.m_LocalPosition,localScale:r.local.m_LocalScale});
+        present.add(p);
+        p=r.entry.parentHash;
+      }
+    }
+    patches.set(o.pathId,A.sf.write(o.root,mesh));
+  }
+}
+
+function fieldPose(A, target, field, changedObjects, chosen, log, { rebind = true } = {}) {
+  const get = (asset) => {
+    const original = A.at(asset);
+    const patch = changedObjects.get(original.id);
+    return patch ? rebuilt(original, sf.withStudioObjects(original.main, patch.objects, patch.added)) : original;
+  };
+  const b = get(target.prefab);
+  const pose = rebind ? rebindRig(A, b, field, target.variant, log) : null;
+  const rebound = pose ? pose.prefab : b;
+  const { entity, t } = rig(rebound);
   const alias = target.prefab.replace(/\.prefab$/, '_apfield.prefab');
 
   // The part loader derives addresses from partName and a detail suffix. Allocate
@@ -530,57 +583,132 @@ function fieldPose(A, target, field, changedObjects, chosen, log) {
     chosen.add(id);
     aliases.set(oldPath,id+'_extra.asset');
   }
-  for (const entry of proposed.t.data.part.avatarPartMap.m_entries) {
+  for (const entry of t.data.part.avatarPartMap.m_entries) {
     const old=target.parts.find(p=>path.basename(p)==='ast_'+entry.partName+'_extra.asset');
     if (old) entry.partName=path.basename(aliases.get(old)).slice(4,-'_extra.asset'.length);
   }
 
-  update(proposed.entity,proposed.t);
-  const prefab = rebuilt(b, sf.withStudioObjects(b.main, changed, added)), reconstructed = rig(prefab);
-  const resolved = new Set([...reconstructed.byHash.keys()].map((k)=>hash(reconstructed.name(k))));
-  const unresolved = selected.filter(([p])=>!resolved.has(hash(p)));
-  assert.deepEqual(unresolved, []);
+  const prefabPatch = new Map([[entity.pathId, sf.write(entity.root, t)]]);
+  const prefab = rebuilt(rebound, sf.withObjects(rebound.main, prefabPatch));
   const parts = [];
   for(const part of target.parts){
     const old = get(part), p = old.objects.find(o=>o.cls===114&&o.root.children.some(n=>n.name==='meshDatas')), tree = val(old,p);
     const pa = aliases.get(part), patches = new Map();
     tree.partName = path.basename(pa).slice(4,-'_extra.asset'.length);
     tree.m_Name = path.basename(pa,'.asset');
-    for(const md of tree.meshDatas){
-      assert.equal(md.mesh.m_FileID, 0,'meshes must be local');
-      const o = objAt(old,md.mesh.m_PathID), mesh = val(old,o), before=mesh.m_BindPose.map(matFrom);
-      assert.equal(md.useBoneHashes.length,before.length);
-      for(let i=0;i<before.length;i++){
-        const h=md.useBoneHashes[i];
-        assert.equal(mesh.m_BoneNameHashes[i],hash(native.name(h)));
-        mesh.m_BindPose[i]=matTo(mul(inverse(newWorld.get(h)),mul(nativeWorld.get(h),before[i])));
-        mesh.m_BoneNameHashes[i]=hash(proposed.name(h));
-      }
-      const present = new Set(md.bones.map(b=>b.boneHash));
-      for(const d of md.bones){
-        const r=proposed.byHash.get(d.boneHash);
-        d.parentHash=r.entry.parentHash;
-        d.localPosition=r.local.m_LocalPosition;
-        d.localScale=r.local.m_LocalScale;
-        d.localEulerAngles=unityEuler(r.local);
-      }
-      for(const d of md.bones.slice()){
-        for(let p=d.parentHash;p&&proposed.byHash.has(p)&&!present.has(p);) {
-          const r=proposed.byHash.get(p);
-          md.bones.push({boneName:r.go.m_Name,boneHash:p,parentHash:r.entry.parentHash,
-            localEulerAngles:unityEuler(r.local),localPosition:r.local.m_LocalPosition,localScale:r.local.m_LocalScale});
-          present.add(p);
-          p=r.entry.parentHash;
-        }
-      }
-      patches.set(o.pathId,A.sf.write(o.root,mesh));
-    }
+    if (pose) rebindMeshes(A, old, tree, patches, pose);
     patches.set(p.pathId,A.sf.write(p.root,tree));
     parts.push({ original: part, alias: pa,
-      b: rebuilt(old, sf.withStudioObjects(old.main, patches)), partId: p.pathId });
+      b: rebuilt(old, sf.withObjects(old.main, patches)), partId: p.pathId });
   }
-  log(target.variant + ': rebound ' + selected.length + ' animated paths and added ' + enlisted.length + ' joints');
   return { prefab: { original: target.prefab, alias, b: prefab }, parts };
 }
 
-module.exports = { apply, share, fieldPose, rig, worlds, rebuilt };
+function validateFieldClone(A, copy, variant, log) {
+  const fail = (where, detail) => { throw new Error(`Field clone ${variant} ${where}: ${detail}`); };
+  const { b } = copy.prefab, transforms = new Map();
+  let pointerCount = 0, meshCount = 0;
+
+  for (const asset of [copy.prefab, ...copy.parts]) {
+    const seen = new Set();
+    const walk = (value, location) => {
+      if (!value || typeof value !== 'object' || Buffer.isBuffer(value)) return;
+      if ('m_FileID' in value && 'm_PathID' in value) {
+        if (value.m_PathID === '0') return;
+        pointerCount++;
+        const key = value.m_FileID + ':' + value.m_PathID;
+        if (!seen.has(key) && !A.resolve(asset.b, value, { readOnly: true })) {
+          fail(asset.alias + ' ' + location, 'unresolved PPtr ' + key);
+        }
+        seen.add(key);
+        return;
+      }
+      for (const [name, field] of Object.entries(value)) walk(field, location + '.' + name);
+    };
+    for (const o of asset.b.objects) walk(val(asset.b, o), o.type + ' ' + o.pathId);
+  }
+
+  for (const o of b.objects) if (o.cls === 4 || o.cls === 224) transforms.set(o.pathId, val(b, o));
+  const roots = [], childParents = new Map();
+  for (const [id, t] of transforms) {
+    const go = !t.m_GameObject.m_FileID && objAt(b, t.m_GameObject.m_PathID);
+    if (!go || go.cls !== 1 || !val(b, go).m_Component.some(x => !x.component.m_FileID && x.component.m_PathID === id)) {
+      fail('Transform ' + id, 'GameObject component link is missing');
+    }
+    if (t.m_Father.m_FileID || (t.m_Father.m_PathID !== '0' && !transforms.has(t.m_Father.m_PathID))) {
+      fail('Transform ' + id, 'parent is outside the prefab hierarchy');
+    }
+    if (t.m_Father.m_PathID === '0') roots.push(id);
+    for (const p of t.m_Children) {
+      const child = !p.m_FileID && transforms.get(p.m_PathID);
+      if (!child || child.m_Father.m_FileID || child.m_Father.m_PathID !== id || childParents.has(p.m_PathID)) {
+        fail('Transform ' + id, 'child ' + p.m_PathID + ' has a missing, duplicate or mismatched parent link');
+      }
+      childParents.set(p.m_PathID, id);
+    }
+  }
+  if (roots.length !== 1) fail('hierarchy', 'expected one root, found ' + roots.length);
+  for (const [id, t] of transforms) {
+    if (id !== roots[0] && childParents.get(id) !== t.m_Father.m_PathID) {
+      fail('Transform ' + id, 'missing from parent ' + t.m_Father.m_PathID + ' child list');
+    }
+  }
+  const reached = new Set(), pending = roots.slice();
+  while (pending.length) {
+    const id = pending.pop();
+    if (reached.has(id)) fail('hierarchy', 'cycle at Transform ' + id);
+    reached.add(id);
+    for (const child of transforms.get(id).m_Children) pending.push(child.m_PathID);
+  }
+  if (reached.size !== transforms.size) fail('hierarchy', 'disconnected or cyclic Transform chain');
+
+  const { t, byHash, name: bonePath } = rig(b), checked = new Set();
+  if (byHash.size !== t.data.bone.boneMap.m_entries.length) fail('bone map', 'duplicate bone hash');
+  function renderer(value, id, label, expected) {
+    if (value.m_RootBone.m_FileID || !transforms.has(value.m_RootBone.m_PathID)) fail(label, 'rootBone is not a local Transform');
+    for (const p of value.m_Bones) {
+      if (p.m_FileID || !transforms.has(p.m_PathID)) fail(label, 'bone PPtr ' + p.m_PathID + ' is not a local Transform');
+    }
+    if (expected && (value.m_Bones.length !== expected.length ||
+        value.m_Bones.some((p, i) => p.m_PathID !== byHash.get(expected[i])?.obj.pathId))) {
+      fail(label, `renderer palette (${value.m_Bones.length}) differs from the part bindpose palette (${expected.length})`);
+    }
+    if (value.m_Mesh.m_PathID !== '0') {
+      const ref = A.resolve(b, value.m_Mesh, { readOnly: true });
+      if (!ref || checkMesh(ref.b, ref.obj, label) !== value.m_Bones.length) fail(label, 'bound mesh does not match renderer bones');
+    } else if (!expected) fail(label, 'renderer has neither a bound mesh nor a part palette');
+    checked.add(id);
+  }
+  function checkMesh(file, object, label) {
+    if (object.cls !== 43) fail(label, 'expected a Mesh');
+    const mesh = val(file, object);
+    const data = mesh.m_VertexData.m_DataSize;
+    return validateSkin(mesh, data.length ? data : A.stream(file, mesh.m_StreamData) || data, reason => fail(label, reason));
+  }
+  for (const part of copy.parts) {
+    const info = val(part.b, objAt(part.b, part.partId));
+    const equipped = t.data.part.avatarPartMap.m_entries.find(p => p.partName === info.partName);
+    if (!equipped) fail(part.alias, 'part has no prefab avatar link');
+    for (const md of info.meshDatas) {
+      const label = part.alias + ' ' + md.meshName;
+      const ref = A.resolve(part.b, md.mesh, { readOnly: true });
+      if (!ref || checkMesh(ref.b, ref.obj, label) !== md.useBoneHashes.length) fail(label, 'part bone count differs from bindposes');
+      const mesh = val(ref.b, ref.obj);
+      for (const [i, h] of md.useBoneHashes.entries()) {
+        if (!byHash.has(h)) fail(label, 'part bone hash ' + h + ' is missing from prefab');
+        if (mesh.m_BoneNameHashes[i] !== hash(bonePath(h))) {
+          fail(label, 'mesh path hash differs at bone slot ' + i);
+        }
+      }
+      const rendered = equipped.renderers.find(r => r.name === md.meshName);
+      const object = rendered && objAt(b, rendered.renderer.m_PathID);
+      if (!object || object.cls !== 137) fail(label, 'missing skinned renderer');
+      renderer(val(b, object), object.pathId, label, md.useBoneHashes);
+      meshCount++;
+    }
+  }
+  for (const o of b.objects) if (o.cls === 137 && !checked.has(o.pathId)) renderer(val(b, o), o.pathId, 'renderer ' + o.pathId);
+  log(`Reskinner: ${variant} validation passed (${transforms.size} transforms, ${pointerCount} PPtrs, ${meshCount} part skin palettes)`);
+}
+
+module.exports = { apply, share, fieldPose, rig, worlds, rebuilt, validateFieldClone };
