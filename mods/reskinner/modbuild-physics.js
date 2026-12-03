@@ -466,7 +466,8 @@ function fieldPhysics(A, copy, target, field, dir, log) {
  // Keep the copied prefab's external table. Only borrow types whose MonoScript
  // reference points to the same CAB and file slot in both serialized files.
  const xref=(ref,v)=> {
-   const [,dest]=b.objects.externals.entries().find(([_,cab])=>cab===ref.b.objects.externals[v.m_Script.m_FileID-1])||[];
+   // Array search, not iterator helpers: the launcher runs Electron 22 (Node 16).
+   const dest=b.objects.externals.find((cab)=>cab===ref.b.objects.externals[v.m_Script.m_FileID-1]);
    if(!dest)throw Error('Clone needs an additional MonoScript external');
    const i=b.objects.externals.indexOf(dest);
    assert.equal(i+1,v.m_Script.m_FileID,'script file number differs');
