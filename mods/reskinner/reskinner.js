@@ -186,11 +186,47 @@ async function prepare({ settings, dir, log, progress = () => {} }) {
     const c = customOf(dir, r.outfit);
     if (c) names.set(path.join(c.dir, 'mods', String(c.n)), r.to);
   }
-  const custom = regular.length ? await customStages(dir, regular, game, log, { progress, names }) : [];
-  return result(stage.dir, [stage.field, ...custom].filter(Boolean));
+  let custom = regular.length ? await customStages(dir, regular, game, log, { progress, names }) : [];
+  // The pajama field stage rewrites the pajamas' own packs in place; a custom outfit built into a
+  // shared pack would collide with it in the core. Merge those stages (they change different
+  // bundles), as customStages does for custom outfits that share packs.
+  let field = stage.field;
+  if (field && custom.length) {
+    const packsOf = (d) => {
+      try {
+        return new Set(JSON.parse(fs.readFileSync(path.join(d, 'plan.json'), 'utf8')).files.map((f) => f.path).filter((p) => p.endsWith('.r')));
+      } catch {
+        return new Set();
+      }
+    };
+    const mine = packsOf(field);
+    const sharing = custom.filter((d) => [...packsOf(d)].some((p) => mine.has(p)));
+    if (sharing.length) {
+      const members = [field, ...sharing];
+      const out = path.join(own, 'stage-field-merged');
+      const done = path.join(out, 'built.json');
+      const parts = members.map((d) => [d, planOf(d)]);
+      let merged = null;
+      try {
+        const b = JSON.parse(fs.readFileSync(done, 'utf8'));
+        if (JSON.stringify(b.parts) === JSON.stringify(parts) && planOf(b.stage) === b.plan && stageComplete(b.stage)) merged = b.stage;
+      } catch {}
+      if (!merged) {
+        fs.rmSync(out, { recursive: true, force: true });
+        const r = await work(dir, 'merge-custom', { stages: members, out: path.join(out, 'stage') }, log);
+        if (!r.stage) throw new Error('The pajama field fix and a custom outfit change the same model files; use them one at a time for now.');
+        fs.writeFileSync(done, JSON.stringify({ stage: r.stage, plan: planOf(r.stage), parts }));
+        log(`Reskinner: put the pajama field fix together with ${sharing.length} custom outfit${sharing.length > 1 ? 's' : ''} (${r.packs} packs).`);
+        merged = r.stage;
+      }
+      field = merged;
+      custom = custom.filter((d) => !sharing.includes(d));
+    }
+  }
+  return result(stage.dir, [field, ...custom].filter(Boolean));
 }
 
-const STAGE_VERSION = 9; // 9: field clone parts register their LOD lookup strings
+const STAGE_VERSION = 10; // 10: pajama field fixes in place (option B)
 const MODBUILD_VERSION = 4; // bump when modbuild.js changes what it builds
 
 const planOf = (d) => {

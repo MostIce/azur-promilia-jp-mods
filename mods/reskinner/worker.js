@@ -222,12 +222,13 @@ if (workerData.job === 'previews') {
       if (!field) throw new Error('No compatible field rig for ' + target.label);
       const changed = dir ? require('./modbuild').build(A, [dir], { objectsOnly: true, log }).changed : new Map();
       const { fieldPose, validateFieldClone } = require('./modbuild-height');
-      const copy = fieldPose(A, target, field, changed, chosen, log, { rebind: d.fieldLevel !== 'copy' });
+      // In place: the pajama's own prefab and part bundles get the field fix (its stock names
+      // keep the game's part LOD registry working; new addresses are not registered there).
+      const copy = fieldPose(A, target, field, changed, chosen, log, { rebind: d.fieldLevel !== 'copy', inPlace: true });
       if (d.fieldLevel === 'jiggle' || d.fieldLevel === 'full') {
         require('./modbuild-physics').fieldPhysics(A, copy, target, field, dir, log, { full: d.fieldLevel === 'full' });
       }
       validateFieldClone(A, copy, target.variant, log);
-      clonePaths.set(variant, copy.prefab.alias);
       clones.push(copy.prefab, ...copy.parts);
     }
     result = build.stage(A, { reskins: d.reskins, rows: d.rows, outDir: d.out, clonePaths });
@@ -235,7 +236,14 @@ if (workerData.job === 'previews') {
       const staging = d.fieldStage + '.writing';
       fs.rmSync(staging, { recursive: true, force: true });
       try {
-        require('./modbuild-pack').stageClones(A, clones, staging);
+        const inPlace = new Map();
+        for (const c of clones) {
+          const id = A.at(c.original).id;
+          if (inPlace.has(id)) throw new Error('Two pajama field assets share bundle ' + id);
+          inPlace.set(id, { main: c.b.main, objects: new Map(), added: [] });
+        }
+        const report = { meshes: [], bundles: 0, packs: [], notes: [] };
+        require('./modbuild-pack').stage(A, inPlace, staging, report);
         fs.rmSync(d.fieldStage, { recursive: true, force: true });
         fs.renameSync(staging, d.fieldStage);
       } catch (error) {

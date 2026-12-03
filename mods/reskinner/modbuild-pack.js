@@ -113,7 +113,9 @@ function stage(A, changed, outDir, report) {
       const plain = unity.payload(parsed, cipher);
       const nodes = parsed.nodes.map((n) => ({ ...n, data: plain.subarray(n.offset, n.offset + n.size) }));
       const main = nodes.find((n) => !/\.res(S|ource)?$/i.test(n.path));
-      const rebuilt = A.sf.withStudioObjects(main.data, row.edits.objects, row.edits.added);
+      // edits.main: a whole rebuilt SerializedFile (pajama field fixes in place, which can add
+      // types and objects); otherwise object-level edits as Studio's builder makes them.
+      const rebuilt = row.edits.main || A.sf.withStudioObjects(main.data, row.edits.objects, row.edits.added);
       const useOriginalBlocks = !rebuilt.equals(main.data);
       main.data = rebuilt;
       const blob = unity.build(parsed, cipher, nodes, useOriginalBlocks ? plain : null, { fast: true });

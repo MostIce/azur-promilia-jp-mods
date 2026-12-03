@@ -553,7 +553,7 @@ function rebindMeshes(A, old, tree, patches, { native, proposed, nativeWorld, ne
   }
 }
 
-function fieldPose(A, target, field, changedObjects, chosen, log, { rebind = true } = {}) {
+function fieldPose(A, target, field, changedObjects, chosen, log, { rebind = true, inPlace = false } = {}) {
   const get = (asset) => {
     const original = A.at(asset);
     const patch = changedObjects.get(original.id);
@@ -563,12 +563,15 @@ function fieldPose(A, target, field, changedObjects, chosen, log, { rebind = tru
   const pose = rebind ? rebindRig(A, b, field, target.variant, log) : null;
   const rebound = pose ? pose.prefab : b;
   const { entity, t } = rig(rebound);
-  const alias = target.prefab.replace(/\.prefab$/, '_apfield.prefab');
+  // In place (the pajama's own assets are rebuilt): names and addresses stay the stock ones,
+  // so the game's part LOD registry still finds them. The dorm variants that share these
+  // assets then use the field rebind too while the reskin is on.
+  const alias = inPlace ? target.prefab : target.prefab.replace(/\.prefab$/, '_apfield.prefab');
 
   // The part loader derives addresses from partName and a detail suffix. Allocate
   // unused names in the game's numeric format so these copies have distinct lookups.
-  const aliases = new Map();
-  for (const oldPath of target.parts) {
+  const aliases = new Map(inPlace ? target.parts.map(p => [p, p]) : []);
+  for (const oldPath of inPlace ? [] : target.parts) {
     const stem = oldPath.replace(/_\d+_extra\.asset$/, '');
     assert.notEqual(stem,oldPath);
     let id;
